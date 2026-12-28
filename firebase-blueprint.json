@@ -1,0 +1,140 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private per-user pointer to the active Kinsfolk family workspace.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name for the signed-in family member."
+        },
+        "activeWorkspaceId": {
+          "type": "string",
+          "description": "ID of the currently active family workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
+    },
+    "FamilyWorkspace": {
+      "title": "FamilyWorkspace",
+      "description": "Shared family organization workspace storing NO media bytes—only membership, invite code, and salted SHA-256 organizer PIN hash.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Human-friendly family library name."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "UID of the workspace creator (immutable)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (max 50) of authorized family member Firebase UIDs."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Uppercase alphanumeric invite code used to join the workspace."
+        },
+        "pinHash": {
+          "type": "string",
+          "description": "64-character lowercase hex SHA-256 digest of salt + 4-digit Organizer PIN."
+        },
+        "pinSalt": {
+          "type": "string",
+          "description": "Hex random salt used to hash the 4-digit Organizer PIN."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["name", "ownerUid", "memberUids", "inviteCode", "pinHash", "pinSalt", "createdAt", "updatedAt"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Exact-lookup invite code mapping to a family workspace ID (no list access).",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Target family workspace document ID."
+        },
+        "workspaceName": {
+          "type": "string",
+          "description": "Display name shown when joining."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "UID of the workspace owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["workspaceId", "workspaceName", "ownerUid", "createdAt"]
+    },
+    "SyncBucket": {
+      "title": "SyncBucket",
+      "description": "Lightweight metadata bucket document ('folders', 'albums', or 'flags') synced in real time across workspace members.",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "object",
+          "description": "Map of metadata entries keyed by folderId, albumId, or Drive itemId."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the member who last updated this bucket."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["entries", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and active workspace pointer."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/FamilyWorkspace" },
+      "description": "Shared family workspace metadata and salted SHA-256 organizer PIN."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/WorkspaceInvite" },
+      "description": "Non-listable invite lookup documents mapping invite codes to workspace IDs."
+    },
+    "/workspaces/{workspaceId}/data/{bucketId}": {
+      "schema": { "$ref": "#/entities/SyncBucket" },
+      "description": "Metadata-only sync buckets: 'folders', 'albums', and 'flags' (favorites, archive, app-level trash)."
+    }
+  }
+}

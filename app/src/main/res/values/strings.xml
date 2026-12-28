@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kinsfolk</string>
+    <string name="tagline">Your family\'s shared Google Drive photos, videos, and memories in one place.</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="setup_guide">Setup guide</string>
+    <string name="nav_photos">Photos</string>
+    <string name="nav_albums">Albums</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_library">Library</string>
+    <string name="organizer_locked">Locked</string>
+    <string name="organizer_unlocked">Organizer</string>
+    <string name="offline_banner">Offline — reconnect to load Drive files</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_search">Search library</string>
+    <string name="cd_refresh">Refresh from Google Drive</string>
+    <string name="cd_theme_toggle">Switch theme</string>
+    <string name="cd_organizer_lock">Organizer PIN lock</string>
+    <string name="cd_more_info">More information</string>
+</resources>

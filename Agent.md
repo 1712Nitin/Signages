@@ -1,114 +1,128 @@
-# Agent Guide — Kinsfolk
+# Agent Guide — Kinsfolk (Android)
 
-This document gives future developers and AI coding agents exact context on how **Kinsfolk** works, its hard invariants, known Google Drive/OAuth edge cases, and the safe way to add features without regressions.
+This document gives future developers and AI coding agents exact context on **Kinsfolk**'s native Android architecture, security & Drive invariants, Android TV focus rules, and step-by-step recipes for advancing the app safely.
 
 ---
 
 ## 1. Architecture at a Glance
 
-Kinsfolk is a **100% client-side, zero-backend Vite + React 19 + TypeScript SPA** configured as an installable **PWA** (`vite-plugin-pwa`).
+Kinsfolk is a **native Kotlin + Jetpack Compose + Material Design 3** Android application (`minSdk 24`, `targetSdk 36`, `compileSdk 36`) designed for **Phones, Tablets, Foldables, and Android TV / Google TV** using a single universal APK (`applicationId = "com.aistudio.kinsfolk.qmrtvx"`, `namespace = "com.example"`).
 
-- **No server runtime or database.** Everything runs in the browser against Google Drive REST API v3 using the signed-in user's OAuth access token.
-- **Auth (`src/services/auth.ts`):** Uses Firebase Authentication (`signInWithPopup` + `GoogleAuthProvider`) requesting `https://www.googleapis.com/auth/drive.readonly`.
-- **State (`src/App.tsx`):** Owns auth state, connected folder bookmarks, indexed `MediaItem[]`, `folderDiagnostics`, sync status/warnings/errors, active view (`gallery` | `albums` | `members`), filters, and modal/lightbox state.
-- **Pure logic (`src/utils/galleryLogic.ts`):** Zero DOM/React/network dependencies—unit-tested directly with `node:test` via `npx --yes tsx --test src/utils/galleryLogic.test.ts`.
-- **UI shell (`src/components/AppShell.tsx`):** Native-app layout (`h-[100dvh] overflow-hidden`) with a fixed `228px` desktop left rail, `56px` mobile header, and `64px` fixed 4-tab mobile bottom bar. When signed out, `SignedOutLanding` renders full-screen with no header bar.
+### Source & Project Layout
+
+- **App Entry & State**
+  - `app/src/main/java/com/example/KinsfolkApp.kt` — `Application` subclass + Coil `ImageLoaderFactory` attaching in-memory Bearer OAuth headers (`GoogleDriveAuthManager`) and optional `X-Goog-Drive-Resource-Keys` headers.
+  - `app/src/main/java/com/example/MainActivity.kt` — `enableEdgeToEdge()`, `ThemeMode` collection (`SYSTEM` / `LIGHT` / `DARK`), connectivity observation, Google Sign-In / Drive authorization launch, and root routing (`AuthScreen` → `WorkspaceOnboardingScreen` → `AdaptiveAppShell`).
+  - `app/src/main/java/com/example/ui/KinsfolkViewModel.kt` — Unidirectional `StateFlow<KinsfolkUiState>`, Drive indexing orchestration, real-time Firestore bucket listeners, 4-digit Organizer PIN verification & session lock state, bulk `MediaStore` downloader, and pure `GalleryLogic` state derivation.
+- **Data Layer (`app/src/main/java/com/example/data/`)**
+  - `auth/GoogleDriveAuthManager.kt` — Jetpack `CredentialManager` (`GetSignInWithGoogleOption`) → Firebase Auth + `Identity.getAuthorizationClient(...)` for `https://www.googleapis.com/auth/drive.readonly`. Stores OAuth access tokens strictly in memory (`AtomicReference`).
+  - `drive/DriveClient.kt` — OkHttp Google Drive API v3 client: folder metadata, folder candidates (`Shared with me` / `My Drive`), recursive folder indexing (`indexConnectedFolders`), shortcut resolution, media streaming URL helper, and `MediaStore` downloads (`Pictures/Kinsfolk`, `Movies/Kinsfolk`, `Download/Kinsfolk`).
+  - `firebase/WorkspaceRepository.kt` — Firestore CRUD & real-time snapshot listeners (`observeWorkspace`, `observeBucket`), salted SHA-256 PIN hashing (`SecureRandom` + `MessageDigest("SHA-256")`), atomic `WriteBatch` workspace creation (`workspace` + `invite` + `user` + `folders`/`albums`/`flags` buckets), and invite joining.
+  - `firebase/FirestoreErrorHandler.kt` — Maps Firebase/Firestore exceptions into safe user messages.
+  - `logic/GalleryLogic.kt` — Pure, unit-testable domain logic (Drive URL/ID parsing, `MediaItem` normalization, date grouping, search/filter/sort, MD5 & name+size duplicate detection, EXIF & resolution formatting, safe `https://` URL validation).
+  - `model/GalleryModels.kt` — Immutable domain models (`MediaItem`, `MediaKind`, `ConnectedFolder`, `CustomAlbum`, `MediaFlags`, `FamilyWorkspace`, `SlideshowConfig`, `GalleryFilters`, `LibraryScope`, `DuplicateGroup`).
+  - `prefs/PreferencesStore.kt` — Jetpack DataStore for **device-local non-sensitive preferences only** (`ThemeMode`, `SlideshowConfig`, `recentlyViewedIds`).
+- **UI Layer (`app/src/main/java/com/example/ui/`)**
+  - `theme/Theme.kt` — Google Photos light/dark `ColorScheme` (`#1A73E8` primary blue, `#D2E3FC` containers), `Plus Jakarta Sans` + `Inter` + `JetBrains Mono` bundled `.ttf` typography (`res/font/`).
+  - `components/UiPrimitives.kt` — `isTelevisionDevice()`, `tvFocusRing()` (scaled border + `zIndex` elevation), `PinKeypadDialog` (with `FocusRequester` + physical 0–9/Backspace remote key support), `OfflineBanner`, `InfoTipButton`, `ConfirmActionDialog`.
+  - `components/DriveMediaImage.kt` — Authenticated thumbnail / high-res loader with graceful file-type fallback icons.
+  - `components/InfoPanelSheet.kt` — Adaptive bottom sheet (phone) / 360 dp side pane (tablet & TV) showing EXIF, camera, dimensions, GPS + Maps link, and Drive metadata.
+  - `screens/` — `AuthScreen.kt`, `WorkspaceOnboardingScreen.kt`, `AdaptiveAppShell.kt`, `PhotosTimelineScreen.kt`, `AlbumsScreen.kt`, `SearchScreen.kt`, `LibraryScreen.kt`, `FolderManagerDialog.kt`, `SetupGuideDialog.kt`.
+  - `viewer/` — `PhotoViewerOverlay.kt` (zoom, pan, rotate, flip, slideshow, D-pad), `VideoPlayerOverlay.kt` (Media3 ExoPlayer + `OkHttpDataSource` + D-pad timeline scrubbing), `FilePreviewOverlay.kt` (PDF/Docs/Audio/Archive preview & download).
+- **Firebase Security & Schema (Root)**
+  - `firebase-blueprint.json`, `firestore.rules`, `firestore.test.js`, `firebase.json`.
+  - `releases/kinsfolk-universal.apk` — Staged debug-signed universal APK for GitHub distribution.
 
 ---
 
 ## 2. Hard Invariants (Do NOT Break)
 
-1. **Read-Only Google Drive Access Only:**
-   - Keep `SCOPES = ['https://www.googleapis.com/auth/drive.readonly']` in `src/services/auth.ts`.
-   - Never request write scopes (`drive`, `drive.file`) or attempt to mutate Drive files or sharing permissions.
-2. **In-Memory Tokens Only:**
-   - Never store OAuth access tokens in `localStorage`, `sessionStorage`, IndexedDB, cookies, or service worker caches.
-   - `src/utils/folderStorage.ts` may store **only** non-sensitive folder bookmarks (`id`, `label`, `addedAt`, optional `resourceKey`) and UI sort preference.
-3. **Never Mock or Seed Drive Data:**
-   - When signed out, show only `SignedOutLanding`. Never populate fake photos/folders in the production UI.
-4. **Never Cache Authenticated Drive Responses in Workbox:**
-   - In `vite.config.ts`, `runtimeCaching` caches **only** Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`). Do not add runtime caching rules for `googleapis.com` or `lh3.googleusercontent.com`.
-5. **Preserve Google Auth Popup Guards:**
-   - Keep `isSigningIn` duplicate-click guard and silent `null` return for `auth/popup-closed-by-user` and `auth/cancelled-popup-request` in `src/services/auth.ts`.
-6. **Keep UI Minimal (Cinema Dark + `InfoTip`):**
-   - Preserve the cinema-dark tokens in `src/index.css`:
-     - Canvas: `#050505`
-     - Surface: `#111113` (elevated: `#18181b`, hairline: `#27272a`)
-     - Ink: `#f4f4f5` (muted: `#a1a1aa`)
-     - Accent: `#f2b705` (hover: `#facc15`)
-     - Fonts: `Cormorant Garamond` (`font-display`), `Plus Jakarta Sans` (`font-sans`), `JetBrains Mono` (`font-mono` for tabular counts/dates/badges)
-   - Put explanatory text inside compact circular **`i`** (`InfoTip`) popovers rather than adding explanatory paragraphs directly into screens.
-   - `InfoTip` tooltip `<span>` must keep `whitespace-normal break-words` and `max-w-[calc(100vw-2rem)]` so tooltips never inherit `whitespace-nowrap` from inline wrappers or overflow mobile viewports.
+1. **Read-Only Google Drive Access:**
+   - Keep `https://www.googleapis.com/auth/drive.readonly` in `GoogleDriveAuthManager.kt`. Never request full `drive` write scope unless implementing an explicit opt-in upload feature approved by the user.
+2. **In-Memory OAuth Tokens Only:**
+   - Never persist Google OAuth access tokens to DataStore, `SharedPreferences`, Room, files, or logs. Keep `GoogleDriveAuthManager` purely in-memory.
+3. **Metadata-Only Firestore Sync:**
+   - Store **only** workspace metadata, folder bookmarks, custom album definitions, and item flags (`favorite`, `archived`, `trashed`) in `/workspaces/{workspaceId}/data/{folders|albums|flags}`. Never upload photo/video bytes or base64 blobs to Firestore or Cloud Storage.
+4. **Organizer 4-Digit PIN Integrity:**
+   - Workspaces store `pinHash` (64-char hex SHA-256 of `salt + ":" + pin`) and `pinSalt`—never plaintext PINs.
+   - Organizer unlock state lives in memory (`KinsfolkUiState.isOrganizerUnlocked`) and gates mutating actions (`connectFolder`, `disconnectFolder`, `createCustomAlbum`, `renameCustomAlbum`, `deleteCustomAlbum`, `setAlbumCover`, `addItemsToAlbum`, `toggleFavorite`, `setArchived`, `setTrashed`, `clearTrash`, `startChangePinFlow`).
+5. **Firestore Batch Creation Rule (`existsAfter` / `getAfter`):**
+   - `WorkspaceRepository.createWorkspace` atomically commits the workspace, invite, user pointer, and initial `folders`/`albums`/`flags` documents in one `WriteBatch`.
+   - Keep `isWorkspaceMemberAfter(workspaceId)` (`existsAfter`/`getAfter`) on `/workspaces/{workspaceId}/data/{bucketId}` `allow create` in `firestore.rules` AND keep `workspaceBusy` guarding `resolveActiveWorkspace` in `KinsfolkViewModel.kt` so bucket snapshot listeners attach only after the batch commits.
+6. **TV D-Pad Stage vs. Controls Isolation:**
+   - In `PhotoViewerOverlay.kt` and `VideoPlayerOverlay.kt`, attach `stageFocusRequester` + `stageFocused` to the photo/video stage `Box`. Only handle `DirectionLeft`, `DirectionRight`, and `DirectionCenter`/`Enter` as stage navigation/play-pause when `!controlsVisible || stageFocused`. When UI buttons are visible and focused, let Compose move focus between buttons cleanly.
+   - Keep dedicated hardware media keys (`MediaPlayPause`, `MediaPlay`, `MediaPause`, `MediaNext`, `MediaPrevious`, `MediaFastForward`, `MediaRewind`, `Info`, `Menu`) active globally inside both viewers.
+   - Keep the clickable **Select** button (`enter_selection_button`) in `PhotosTimelineScreen` so TV remote users can start multi-selection without long-press gestures.
+7. **Keystore, Manifest & Platform Metadata:**
+   - **Never modify `debug.keystore` or `debug.keystore.base64`**, and do not remove `signingConfigs.debugConfig` from `app/build.gradle.kts`—the Firebase & OAuth SHA-1 (`FC:EC:2A:B1:DC:22:C5:E2:44:F3:83:FF:40:21:AA:45:9E:87:9E:8C`) depends on it.
+   - Keep both `LAUNCHER` and `LEANBACK_LAUNCHER`, `touchscreen required="false"`, `leanback required="false"`, and `android:banner="@drawable/tv_banner"` in `AndroidManifest.xml`.
+   - Keep `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API` inside `metadata.json`.
+   - Enforce `>= 48.dp` minimum touch targets and `tvFocusRing()` on interactive controls.
 
 ---
 
-## 3. Google Drive API v3 Gotchas (Already Solved—Preserve These)
+## 3. Google Drive API v3 & Android Gotchas (Already Solved)
 
-Every workaround in `src/services/driveClient.ts` came from real user issues:
-
-1. **Nested `capabilities` field syntax:**
-   - Must use slash notation: `capabilities/canListChildren`. Dot notation (`capabilities.canListChildren`) or bare `canListChildren` causes HTTP `400 Invalid field selection`.
-2. **Shortcuts (`application/vnd.google-apps.shortcut`):**
-   - Both root connected folders (`fetchFolderMetadata`) and nested items (`indexConnectedFolders`) must resolve `shortcutDetails(targetId,targetMimeType)` or shortcut folders appear empty.
-3. **Shared Drives vs. `sharedWithMe` vs. `allDrives`:**
-   - If a folder has `driveId`, query with `corpora: 'drive'` and `driveId`.
-   - Otherwise, query the default corpus **first** (`supportsAllDrives=true`, `includeItemsFromAllDrives=true`) and retry with `corpora: 'allDrives'` only if `files.length === 0` or `incompleteSearch === true`.
-4. **`resourceKey` Headers:**
-   - Folder URLs can carry `?resourcekey=...`. Always parse via `parseDriveFolderRef()` in `src/utils/galleryLogic.ts`, persist optional `resourceKey` on `ConnectedFolder`, and send `X-Goog-Drive-Resource-Keys: <id>/<resourceKey>`.
-5. **Unshared `My Drive` Folders (403 / 404):**
-   - If `fetchFolderMetadata` throws `DriveRequestError` with `403` or `404`, stop immediately and record `"Not shared with this Google account yet. Share it in Google Drive first."` in `folderDiagnostics` + `warnings`. Do not silently fall through to an empty folder.
-6. **Thumbnail CORS & HEIC Handling:**
-   - `lh3.googleusercontent.com` thumbnails frequently fail CORS preflight when fetched with an `Authorization: Bearer` header. Keep the isolated `try/catch` around the thumbnail fetch so failures fall through to `files/{id}?alt=media&supportsAllDrives=true`.
-   - Skip `alt=media` for `heic`/`heif` and non-photo items to avoid wasted fetches and unrenderable blobs; `DriveImage.tsx` falls back cleanly to direct `thumbnailLink` and then `FileTypeFallbackIcon`.
-   - Always check `res.headers.get('content-type')?.startsWith('image/')` before calling `URL.createObjectURL`.
-7. **Previewing Non-Photo Files (`src/components/LightboxModal.tsx`):**
-   - Photos use `DriveImage` (`size={1600}`). Videos, PDFs, Google Workspace files, audio, and archives render in Google Drive's `/preview` iframe (`https://drive.google.com/file/d/{id}/preview`).
-8. **OAuth Testing Mode:**
-   - Project ID: `gen-lang-client-0652947860` (`project_number: 206347795050`).
-   - If another Gmail user hits `Error 403: access_denied`, they must be added as a **Test user** under Google Cloud Console → **Google Auth Platform → Audience → Test users**.
-   - Any new hosting domain (e.g., Vercel preview/prod domain) must be added under **Firebase Console → Authentication → Settings → Authorized domains** (hostname only, no `https://` or trailing `/`).
+1. **Nested `capabilities` Field Syntax:** Always query `capabilities/canListChildren` (slash notation), never dot notation (`capabilities.canListChildren`) or bare `canListChildren`.
+2. **Drive Shortcuts:** Resolve `application/vnd.google-apps.shortcut` via `shortcutDetails(targetId,targetMimeType)` during both folder validation and recursive folder traversal.
+3. **Shared Drives vs. `sharedWithMe`:** When `driveId != null`, query with `corpora=drive&driveId=...`; otherwise query default corpus first (`supportsAllDrives=true&includeItemsFromAllDrives=true`) and retry with `corpora=allDrives` when empty/incomplete.
+4. **`resourceKey` Headers:** Send `X-Goog-Drive-Resource-Keys: <id>/<resourceKey>` on Drive API requests, Coil requests (`KinsfolkApp`), and ExoPlayer `OkHttpDataSource` requests (`VideoPlayerOverlay`).
+5. **LazyColumn / LazyVerticalGrid Keys:** Prefix multi-list keys inside shared lazy containers (e.g., `"connected_${it.id}"` and `"candidate_${it.id}"` with `.distinctBy { it.id }` in `FolderManagerDialog.kt`) to prevent `IllegalArgumentException: Key was already used`.
+6. **OAuth Testing Mode (`gen-lang-client-0652947860`):** Family members signing into a build while Google Auth Platform is in Testing mode must be listed under **Google Cloud Console → Google Auth Platform → Audience → Test users**.
 
 ---
 
-## 4. PWA & Vercel Rules
+## 4. Step-by-Step Guide: How to Advance Features in the Future
 
-- `vite-plugin-pwa` is configured in `vite.config.ts` with `registerType: 'autoUpdate'` and `devOptions: { enabled: true, type: 'module' }`.
-- Keep `purpose: 'any'` (`pwa-192x192.png`, `pwa-512x512.png`) **separate** from `purpose: 'maskable'` (`pwa-maskable-512x512.png`, which has safe-zone padding on full-bleed `#050505`).
-- Keep `apple-touch-icon.png` (180×180 PNG, not SVG) referenced in `index.html`.
-- Keep `tsconfig.json` `compilerOptions.types` containing `"vite-plugin-pwa/client"` so `virtual:pwa-register` type-checks cleanly.
-- Keep `vercel.json` headers for `/sw.js` and `/manifest.webmanifest` plus SPA fallback rewrite to `/index.html`.
-- Keep `PWAInstallButton` mounted in `AppShell` and `SignedOutLanding`—it auto-hides in standalone mode and shows Safari instructions on iOS.
-- Keep `vite.config.ts` server HMR/watch handling untouched if editing in AI Studio (`DISABLE_HMR`).
+### A. Adding a New Media Category or Search Filter
+1. Add the enum/field to `MediaKind`, `MediaFilter`, or `GalleryFilters` in `data/model/GalleryModels.kt`.
+2. Implement pure classification & filtering in `data/logic/GalleryLogic.kt` (`normalizeMediaKind`, `filterAndSortMedia`).
+3. Expose UI chips/options in `ui/screens/SearchScreen.kt` and state updaters in `ui/KinsfolkViewModel.kt`.
+4. Add unit tests for the new filter rules under `app/src/test/`.
+
+### B. Adding a New Synced Metadata Bucket (Firestore)
+1. Keep media bytes out of Firestore! Only store compact maps/flags.
+2. Add the new bucket name (e.g. `'comments'` or `'smartTags'`) to `isValidBucketId()` in `firestore.rules`.
+3. Update `firebase-blueprint.json` and add emulator assertions in `firestore.test.js`.
+4. Test locally against the Firestore Emulator (`node --test firestore.test.js`), then deploy rules (`firebase deploy --only firestore:rules` or AI Studio `deploy_firebase`).
+5. Wire serialization and snapshot observation in `data/firebase/WorkspaceRepository.kt` and `KinsfolkViewModel.kt`.
+
+### C. Adding AI Smart Search, Face Grouping, or Auto-Captions
+- **Option 1 — Cloud AI via Firebase AI Logic:** Provision `ai_logic` in Firebase and call `Firebase.ai` (`gemini-2.5-flash`) with photo thumbnails or natural-language queries to generate searchable keywords/captions without leaving the Android Firebase stack.
+- **Option 2 — Private On-Device ML Kit:** Add `com.google.mlkit:image-labeling` or `face-detection` to `gradle/libs.versions.toml` and `app/build.gradle.kts` to label scenes and detect family faces locally on the user's phone/tablet with zero API cost.
+
+### D. Adding Android TV Screensaver (Ambient Photo Frame) or Chromecast
+- **TV Screensaver (`DreamService`):** Implement a `KinsfolkDreamService : DreamService()` declared in `AndroidManifest.xml` (`android.permission.BIND_DREAM_SERVICE`) reading Favorites/Recent album bookmarks and displaying a slow-fade Compose `ComposeView` slideshow when Android TV idles.
+- **Chromecast:** Add `androidx.mediarouter:mediarouter` + `com.google.android.gms:play-services-cast-framework` to stream public/proxied playback or Cast Receiver slideshows from phones to TVs.
+
+### E. Adding Instant Metadata Caching for Offline Cold Boot (Room)
+- Currently offline viewing works while the app stays in memory (`OfflineBanner`). To persist indexed `MediaItem` metadata across app restarts offline, add **Room** (`ksp`) caching non-sensitive Drive item metadata (`id`, `name`, `capturedAtMs`, `width`, `height`, `cameraLabel`, etc.) keyed by `workspaceId`, while continuing to sync truth from Firestore + Drive whenever online.
+
+### F. Enabling Play Store Production Release Signing
+1. Generate a dedicated release keystore (`upload-keystore.jks`) stored securely outside git.
+2. Obtain its SHA-1 and SHA-256 via `keytool -list -v -keystore upload-keystore.jks`.
+3. Register both fingerprints in **Firebase Console → Project Settings → Your Android App** and **Google Cloud Console → Credentials → Android OAuth Client**.
+4. Set `isMinifyEnabled = true` in `app/build.gradle.kts` (`buildTypes.release`) with proper ProGuard keep rules, then run `./gradlew :app:bundleRelease`.
+
+### G. Splitting Into 3 Separate APKs (Phone, Tablet, TV) — Only If Needed
+Kinsfolk intentionally uses **one universal APK** so one file works on Phone, Tablet, and TV. If future size limits or TV-only dependencies require 3 separate APKs:
+1. Add `flavorDimensions += "device"` inside `android { ... }` in `app/build.gradle.kts`:
+   ```kotlin
+   flavorDimensions += "device"
+   productFlavors {
+       create("phone") { dimension = "device"; applicationIdSuffix = ".phone" }
+       create("tablet") { dimension = "device"; applicationIdSuffix = ".tablet" }
+       create("tv") { dimension = "device"; applicationIdSuffix = ".tv" }
+   }
+   ```
+2. Move `LEANBACK_LAUNCHER` / `tv_banner` into `app/src/tv/AndroidManifest.xml` (and `<uses-feature android:name="android.software.leanback" android:required="true" />` if Play Store TV-only).
+3. Register any new suffixed `applicationId` + SHA-1 in Firebase Console so Google Sign-In keeps working.
+4. Build all three: `./gradlew :app:assemblePhoneDebug :app:assembleTabletDebug :app:assembleTvDebug`.
 
 ---
 
-## 5. How to Add Features Safely
+## 5. Verification Commands
 
-1. **New file categories or classification rules:**
-   - Update `MediaKind` / `MediaFilter` in `src/types/gallery.ts`.
-   - Update `normalizeMediaKind`, `getFileTypeLabel`, and `filterAndSortMedia` in `src/utils/galleryLogic.ts`.
-   - Update `TYPE_OPTIONS` in `src/components/GalleryView.tsx`, icon mapping in `src/components/DriveImage.tsx`, and preview handling in `src/components/LightboxModal.tsx` if needed.
-   - Add assertions in `src/utils/galleryLogic.test.ts`.
-2. **New filters or sort modes:**
-   - Keep filtering/sorting strictly pure in `filterAndSortMedia` (`src/utils/galleryLogic.ts`) so it stays fast and unit-testable.
-   - Persist only non-sensitive UI preferences in `src/utils/folderStorage.ts`.
-3. **New Drive API metadata fields:**
-   - Add fields to `FILE_FIELDS` in `src/services/driveClient.ts` and `DriveFileRaw` / `MediaItem` in `src/types/gallery.ts`.
-   - Verify nested Drive v3 field names use slash notation (`/`) inside `fields=` when querying single nested properties to avoid HTTP `400`.
-4. **New views inside `AppShell`:**
-   - Add the view key to `ViewMode` in `src/types/gallery.ts`.
-   - Add navigation button in both the desktop left rail and mobile bottom nav inside `src/components/AppShell.tsx` (adjust `grid-cols-4` on the mobile bar if adding a 5th tab).
-5. **Before finishing any change:**
-   - Run unit tests: `npx --yes tsx --test src/utils/galleryLogic.test.ts`
-   - Run type-check: `npm run lint` (`tsc --noEmit`)
-   - Run production build: `npm run build`
-   - Verify `dist/manifest.webmanifest` and `dist/sw.js` are still emitted cleanly if touching `vite.config.ts`, `index.html`, or `public/`.
-   - Note: Automated browsers in CI/containers cannot sign into a real Google account; test signed-out UI, `InfoTip` popovers, `SetupGuideDrawer`, mobile horizontal overflow, and PWA manifest/SW registration cleanly without faking Drive data.
-
----
-
-## 6. Known File Quirks
-
-- `src/components/TopBar.tsx` was replaced by `src/components/AppShell.tsx` and deleted.
-- `metadata.json` carries `"majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]` from the starter template, though Kinsfolk makes **zero** AI/Gemini API calls and uses no `.env` secrets at runtime.
-- `public/icon.svg` is retained for desktop tab favicons alongside the generated PNG icons.
+- **Debug APK Build:** `./gradlew :app:assembleDebug` (output: `app/build/outputs/apk/debug/app-debug.apk`, copied to `releases/kinsfolk-universal.apk`).
+- **Unit & Robolectric Tests:** `./gradlew :app:testDebugUnitTest`
+- **Firestore Rules Emulator Suite:** `node --test firestore.test.js` (requires local Firestore emulator on `127.0.0.1:8085`).

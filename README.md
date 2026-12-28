@@ -1,187 +1,105 @@
-# Kinsfolk
+# Kinsfolk — Family Media Gallery (Phone, Tablet & Android TV)
 
-**Kinsfolk** is a zero-cost, zero-backend, installable web app (PWA) that brings every family member's shared Google Drive folders—photos, videos, PDFs, Google Docs/Sheets/Slides, audio, and archives—into one calm, cinema-dark viewer.
-
-Each family member keeps their files inside **their own Google Drive** (using their own free 15 GB storage) and shares folder links with the family. Kinsfolk reads those folders directly in the browser using **strictly read-only** Google Drive permissions.
+**Kinsfolk** is a Google Photos-inspired native Android family media library for **Android Phones, Tablets, Foldables, and Android TV / Google TV**. It brings every family member's shared **Google Drive** folders together into one unified, fast, read-only gallery—without paying for extra cloud media storage.
 
 ---
 
-## Live Deployment
+## Why One Universal APK? (Phone, Tablet & TV)
 
-- **Production (Vercel):** https://shared-family-drive-photo-video-edi.vercel.app/
-- **Hosting:** Static Vite SPA (`dist/`) on Vercel with SPA rewrites and PWA headers configured in `vercel.json`.
+Kinsfolk ships as **one universal installable APK** (`releases/kinsfolk-universal.apk`) instead of three separate Phone / Tablet / TV APKs:
 
----
+- **Native Android TV Launcher Support**: `AndroidManifest.xml` declares both `android.intent.category.LAUNCHER` and `android.intent.category.LEANBACK_LAUNCHER` plus `tv_banner.png`, so Android TV & Google TV show **Kinsfolk** directly on your TV home screen like any native TV app.
+- **Responsive Window-Size Layouts**:
+  - **Phones (< 600 dp)**: Bottom navigation bar, 3-column photo timeline, touch gestures, pinch/double-tap zoom.
+  - **Tablets & Foldables (≥ 600 dp)**: Side navigation rail, 4–6 column photo grid, side-by-side EXIF details pane.
+  - **Android TV / Google TV**: Automatic `UiModeManager` TV detection, navigation rail, overscan-safe margins (`24 dp × 18 dp`), high-contrast Google blue focus rings, dedicated **Select** button, and full D-pad & media-key remote control.
+- **Zero Duplicate Setup**: One APK file works on every family device with the exact same Firebase Google Sign-In SHA-1 fingerprint.
 
-## Why Shared Google Drive Folders (Not Google Photos)?
-
-In 2025, Google restricted automated full-library reading through the Google Photos API. Shared Google Drive folders are the permanent, free alternative:
-
-- Every family member keeps ownership and storage quota in their **own Google Drive**.
-- Uploading files in your own folder does not consume another person's storage.
-- Folders can contain **any file type**—not just photos and videos.
-- Removing a folder from Kinsfolk only removes the local bookmark; it **never** modifies or deletes files in Google Drive.
+> Need 3 separate flavor APKs in the future (for size optimization or TV-only builds)? See **How to Advance Features → Splitting into 3 Separate APKs** below or in `Agent.md`.
 
 ---
 
-## Features
+## Key Features
 
-- **All Drive File Types:** Browse and filter **All**, **Media** (photos + videos), **Photos**, **Videos**, **Docs** (PDF, Google Docs/Sheets/Slides/Forms/Drawings, Office, text, Markdown, CSV, EPUB, JSON), **Audio**, and **Other** (ZIP/archives and binary files).
-- **Rich Preview & Lightbox:**
-  - Photos render via authenticated Blob URLs with fallback thumbnail loading and HEIC/HEIF handling.
-  - Videos, PDFs, Google Workspace documents, audio, and other files preview inside Google Drive's embedded `/preview` viewer.
-  - Details drawer displays file type, owner, folder path, size, capture date, camera, and EXIF summary when available, plus direct **Download** and **Open in Drive** actions.
-- **Native App Shell:**
-  - Cinema-dark centered sign-in splash card.
-  - Desktop left navigation rail (`Files`, `Albums`, `Members`, `Folders`, `Guide`, `Install app`, account footer).
-  - Compact mobile top bar and fixed 4-tab bottom navigation bar (`Files`, `Albums`, `Members`, `Folders`).
-  - Minimal interface using compact circular **`i`** (`InfoTip`) popovers for contextual help instead of walls of text.
-- **Smart Filtering & Views:**
-  - Filter instantaneously in memory by file type, family member, folder/album, year, and search query (name, member, folder, file type).
-  - Sort by **Newest**, **Oldest**, or **A–Z** (saved locally).
-  - Dedicated **Albums** and **Members** overview views derived dynamically from folder structure and Drive owners.
-- **Reliable Drive Folder Indexing:**
-  - Resolves **Google Drive folder & file shortcuts** automatically (`shortcutDetails`).
-  - Supports **Shared Drive** IDs (`corpora=drive` + `driveId`).
-  - Extracts and sends optional **`resourcekey`** URL parameters via `X-Goog-Drive-Resource-Keys`.
-  - Queries Drive's default corpus first and falls back to `corpora=allDrives` when results are empty or `incompleteSearch` is true.
-  - Surfaces clear per-folder diagnostics (file count, subfolder count, trash warning, or `"Not shared with this Google account yet"` for 403/404 responses).
-- **Shareable Links:** Copy a single `?folder=ID1,ID2` link from **Folders** to load the same folder set on another family member's device.
-- **Installable PWA:**
-  - Full Web App Manifest (`id`, `name`, `short_name: "Kinsfolk"`, `display: "standalone"`).
-  - Custom obsidian-and-amber icons (`192×192`, `512×512`, padded `512×512` maskable, `180×180` Apple touch icon, and SVG favicon).
-  - Auto-updating Workbox service worker (`vite-plugin-pwa`) caching static app shell assets and Google Fonts only (never Drive API data or tokens).
-  - In-app **Install app** button handling Chromium `beforeinstallprompt` and iOS Safari **Add to Home Screen** instructions.
-  - Non-intrusive offline indicator banner when connectivity drops.
+- **Pure Google Photos Experience**: Clean date-grouped timeline, sticky navigation, blue `#1A73E8` accent, and **System / Light / Dark** theme switcher.
+- **Read-Only Google Drive Integration**: Uses `https://www.googleapis.com/auth/drive.readonly`. OAuth tokens stay strictly in memory—never saved to disk—and Kinsfolk never modifies or deletes files in Google Drive.
+- **Metadata-Only Family Sync (Firebase Firestore)**: Stores only workspace membership, connected folder links, shared custom albums, favorites, archive/trash flags, and a salted SHA-256 hash of the **4-digit Organizer PIN**. Your photos and videos stay permanently in your family's Google Drives, so Firebase storage stays tiny for years.
+- **4-Digit Organizer PIN Protection**:
+  - **Any family member** can browse, search, play videos, launch slideshows, view EXIF/GPS details, and save copies to their device without knowing the PIN.
+  - **Only Organizers** who enter the 4-digit PIN can connect/disconnect Drive folders, create/rename/delete custom albums, toggle favorites/archive/trash, or change the PIN.
+- **Photo Viewer & Slideshow**: Fullscreen view, 90° rotate left/right, horizontal & vertical flip, pinch & double-tap zoom + pan, fit-to-screen reset, previous/next navigation, and auto-play slideshow with adjustable interval (`2s`–`12s`), shuffle, and repeat.
+- **Media3 ExoPlayer Video Streaming**: Streams videos directly from Google Drive with play/pause, volume slider & mute, playback speed (`0.5x`–`2x`), timeline scrubbing, ±10s seek, looping, fullscreen landscape toggle, and "Open in Google Drive" fallback.
+- **Albums, Search & Library Utilities**: Custom family albums (with custom cover selection & share invite), auto-detected Google Drive albums, member avatars, keyword + media-type + member + year + sort filters, Favorites, Recently Added, Recently Viewed, Archive, soft Trash, Duplicate Detection (MD5 checksum & file name/size), and zero-permission `MediaStore` bulk downloads.
+- **Rich Information Panel**: Filename, capture date (EXIF), upload date, MIME/format, file size, pixel dimensions & resolution badge (`4K`, `1080p`, `12 MP`), camera make/model/exposure summary, GPS coordinates with Google Maps link, and contributor info.
 
 ---
 
-## How Sharing & Access Work
+## Install & Setup Guide
 
-Understanding Drive permissions prevents the most common confusion:
+### 1. Download / Install the APK
 
-1. **Read-Only Scope:** Kinsfolk requests only `https://www.googleapis.com/auth/drive.readonly`. It cannot upload, edit, delete, or change sharing permissions on any folder.
-2. **Who Sees What:**
-   - **Shared folders** (shared with family Gmail addresses in Google Drive) are visible to every invited account that signs into Kinsfolk.
-   - **Unshared `My Drive` folders** stay strictly private to the owner's session. Use the **open-in-Drive** icon button next to any connected folder in **Folders** to jump straight to Google Drive and click **Share**.
-3. **Device Bookmarks:** Connected folder lists are stored in the browser's `localStorage` (`kinsfolk_connected_folders_v1`). Use **Copy share link** inside **Folders** when setting up another phone or laptop.
-4. **OAuth Testing Mode:** Keep the Google Cloud project in **Testing** mode (up to 100 family Gmail addresses, no restricted-scope verification needed). Any Gmail account signing in must be listed as a **Test user**:
-   - **Google Cloud Console** → Project `gen-lang-client-0652947860` → **Google Auth Platform → Audience → Test users**.
+Download **`releases/kinsfolk-universal.apk`** from this repository.
 
----
+- **On Android Phone or Tablet**:
+  1. Download `kinsfolk-universal.apk` on the device.
+  2. Tap the APK and allow **Install unknown apps** when prompted.
+- **On Android TV / Google TV**:
+  - *Option A (Downloader / File Manager)*: Transfer `kinsfolk-universal.apk` via USB drive, Google Drive, or the *Downloader* / *Send Files to TV* app, then open it to install.
+  - *Option B (ADB from a computer)*:
+    ```bash
+    adb connect <TV_IP_ADDRESS>:5555
+    adb install -r releases/kinsfolk-universal.apk
+    ```
+  - **Kinsfolk** will appear in your Android TV Apps row with its custom 16:9 **Kinsfolk · Family Gallery** banner.
 
-## Privacy & Security
+### 2. Google Cloud OAuth Note (Important for Family Members)
 
-- **No Backend Database:** No user photos, filenames, metadata, or tokens are stored on any server.
-- **In-Memory Tokens Only:** Google OAuth access tokens live strictly in memory inside `src/services/auth.ts` and are never written to `localStorage` or `sessionStorage`.
-- **Safe Local Storage:** Only non-sensitive folder bookmarks (ID, label, optional `resourceKey`) and sort order preference are saved in `localStorage`.
-- **Client-Side Auth Config:** `firebase-applet-config.json` holds public Firebase web app identifiers protected by **Firebase Authorized Domains**. Never commit private secrets or `.env` files (already ignored by `.gitignore`).
+This build is debug-signed (`debug.keystore`) with its SHA-1 already registered in Firebase & Google Cloud project **`gen-lang-client-0652947860`**, so Google Sign-In works immediately out of the box when sideloaded.
 
----
+If a family member sees **`Error 403: access_denied`** while signing in, open **Google Cloud Console → Google Auth Platform → Audience → Test users** for project `gen-lang-client-0652947860` and add their Gmail address (required while the OAuth consent screen is in Testing mode).
 
-## Tech Stack
+### 3. Sharing Drive Folders With Your Family
 
-- **UI:** React 19, TypeScript, Tailwind CSS v4, Lucide React
-- **Build & PWA:** Vite 8, `vite-plugin-pwa`, Workbox
-- **Auth:** Firebase Authentication (Google Sign-In popup with `drive.readonly` scope)
-- **Data Source:** Google Drive REST API v3 (direct browser `fetch` with Bearer token)
-- **Testing:** Node built-in test runner (`node:test`) via `tsx`
-
----
-
-## Project Structure
-
-```text
-├── index.html                        # HTML entry point, fonts, PWA/iOS meta tags
-├── metadata.json                     # App name & description metadata
-├── firebase-applet-config.json       # Public Firebase web config
-├── vercel.json                       # Vercel SPA rewrites + SW/manifest headers
-├── vite.config.ts                    # Vite + Tailwind v4 + VitePWA configuration
-├── tsconfig.json                     # TypeScript config (includes vite-plugin-pwa/client)
-├── public/
-│   ├── icon.svg                      # Vector favicon
-│   ├── pwa-192x192.png               # Standard PWA icon
-│   ├── pwa-512x512.png               # Large PWA icon
-│   ├── pwa-maskable-512x512.png      # Safe-zone padded Android maskable icon
-│   └── apple-touch-icon.png          # iOS Safari home screen icon (180×180)
-└── src/
-    ├── main.tsx                      # App bootstrap + service worker registration
-    ├── index.css                     # Cinema-dark theme tokens, fonts, Google button CSS
-    ├── App.tsx                       # Auth, sync orchestration, view switching, modals
-    ├── types/
-    │   └── gallery.ts                # Core TypeScript types & DEFAULT_FILTERS
-    ├── services/
-    │   ├── auth.ts                   # Firebase Google Sign-In & in-memory token cache
-    │   └── driveClient.ts            # Drive API v3 crawler, shortcuts, resourceKeys, LRU blob cache
-    ├── hooks/
-    │   └── usePWAInstall.ts          # beforeinstallprompt, standalone & iOS detection
-    ├── utils/
-    │   ├── galleryLogic.ts           # Pure URL parsing, file classification, filtering, summaries
-    │   ├── galleryLogic.test.ts      # Unit tests for galleryLogic
-    │   └── folderStorage.ts          # Non-sensitive localStorage persistence
-    └── components/
-        ├── AppShell.tsx              # Desktop sidebar rail + mobile top bar & bottom tabs
-        ├── SignedOutLanding.tsx      # Centered app sign-in splash card
-        ├── EmptyConnectState.tsx     # First-run folder connection state
-        ├── GalleryView.tsx           # Search, type filter bar, selects, responsive tile grid
-        ├── AlbumsView.tsx            # Derived folder/album cards
-        ├── MembersView.tsx           # Derived family member cards
-        ├── DriveImage.tsx            # Authenticated Blob thumbnail loader + typed fallbacks
-        ├── LightboxModal.tsx         # Photo lightbox, Drive /preview iframe, EXIF/details drawer
-        ├── FolderManagerModal.tsx    # Connect/disconnect folders, counts, Share in Drive link
-        ├── SetupGuideDrawer.tsx      # Slide-over setup guide (Own Drives default tab)
-        ├── InfoTip.tsx               # Compact circular "i" help popover
-        ├── PWAInstallButton.tsx      # Native install button + iOS Safari modal guide
-        └── OfflineIndicator.tsx      # Offline status notice
-```
+1. Have each contributor put photos/videos in a Google Drive folder and share it (**Viewer** access) with the Gmail accounts of everyone who will view it (including the Gmail signed into your TV).
+2. One organizer creates a **Family Library** in Kinsfolk, sets a **4-digit Organizer PIN**, and shares the **Invite Code** (e.g., `KF7A9C2E`) with family members.
+3. Unlock Organizer Mode (`Lock` icon → 4-digit PIN) and connect the shared Google Drive folder link(s). Everyone who joins with the invite code sees the synced gallery automatically!
 
 ---
 
-## Local Development & Verification
+## Android TV Remote Control Guide
 
-```bash
-# Install dependencies
-npm install
-
-# Run dev server on port 3000
-npm run dev
-
-# Run pure-logic unit tests
-npx --yes tsx --test src/utils/galleryLogic.test.ts
-
-# Type-check
-npm run lint
-
-# Build production bundle (includes manifest.webmanifest and sw.js in dist/)
-npm run build
-
-# Preview production build
-npm run preview
-```
-
-> **Note:** When running locally on a new domain or port, make sure that hostname is listed under **Firebase Console → Authentication → Settings → Authorized domains** if Google Sign-In reports `auth/unauthorized-domain`.
+| Screen | Remote Button | Action |
+|---|---|---|
+| **Any Screen** | **D-Pad Up / Down / Left / Right** | Move focus highlight (Google blue border + subtle scale) |
+| **Any Screen** | **Center / OK / Enter** | Open focused photo/video, toggle tab, or press button |
+| **Any Screen** | **Back** | Exit viewer, close dialog, exit selection mode, or go back |
+| **Timeline / Albums** | **Select** button (top of grid) | Enter multi-select mode without needing touch long-press |
+| **PIN Keypad** | **D-Pad** or **0–9 Number Keys** | Enter 4-digit Organizer PIN directly from numeric remote buttons |
+| **Photo Viewer** | **Left / Right** *(when controls hidden or stage focused)* | Previous / Next photo |
+| **Photo Viewer** | **Center / OK** *(on stage)* or **Up / Down** *(when hidden)* | Show / Hide viewer buttons & slideshow bar |
+| **Photo Viewer** | **Play/Pause** / **Channel Up/Down** | Toggle slideshow playback / skip forward or back |
+| **Photo & Video** | **Info** / **Menu** | Open EXIF, camera, GPS, and contributor Info Panel |
+| **Video Player** | **Center / OK** *(on stage)* or **Play/Pause** | Play / Pause video |
+| **Video Player** | **Left / Right** *(on stage or timeline slider)* | Seek ±10s (stage) or scrub ±5s (when timeline slider is focused) |
+| **Video Player** | **Rewind / Fast Forward** | Seek −10s / +10s anytime |
 
 ---
 
-## Deploying to Vercel
+## How to Advance Kinsfolk in the Future
 
-1. Push the repository to GitHub (keep `.env` excluded—Kinsfolk requires no `.env` secrets at runtime).
-2. In **Vercel**, import the GitHub repo using default **Vite** settings:
-   - Build Command: `npm run build`
-   - Output Directory: `dist`
-3. After deploying, add your Vercel hostname (without `https://` or trailing `/`) to:
-   - **Firebase Console → Project `gen-lang-client-0652947860` → Authentication → Settings → Authorized domains**
-4. If Google Sign-In shows an origin error, also add the full `https://...vercel.app` origin under **Authorized JavaScript origins** for the OAuth client in Google Cloud Console → **Google Auth Platform → Clients**.
+If you want to expand Kinsfolk later without breaking Google Drive safety, Firebase quota efficiency, or Phone/Tablet/TV compatibility, follow this roadmap (detailed code recipes live in **`Agent.md`**):
 
----
-
-## Installing as an App
-
-- **Android / Desktop (Chrome, Edge):** Open the live Vercel URL and click **Install app** (in the sign-in screen, desktop sidebar, or mobile header), or use the browser's install prompt.
-- **iPhone / iPad (Safari):** Tap **Install app** inside Kinsfolk for step-by-step instructions (**Share → Add to Home Screen → Add**).
-
----
-
-## License
-
-Apache-2.0
+1. **AI Smart Search & Auto-Tagging (Zero Storage Bloat)**
+   - Use **Firebase AI Logic** (Gemini multimodal/text) or on-device **Google ML Kit** (`ImageLabeling` / `FaceDetection`) to search queries like *"beach sunset 2024"* or group faces locally on-device, caching only lightweight tag strings in Firestore or Room.
+2. **Android TV Ambient / Screensaver Mode**
+   - Add a native Android `DreamService` (`android.service.dreams.DreamService`) in `app/` that cycles through your **Favorites** album with slow Ken Burns motion when the TV is idle.
+3. **Chromecast / Phone-to-TV Casting**
+   - Integrate `androidx.mediarouter` + Google Cast SDK so family members can tap a Cast button on their phone to hand off a photo slideshow or ExoPlayer video stream straight to a Chromecast or Google TV.
+4. **Optional Photo/Video Upload (Safe Opt-In)**
+   - Keep `drive.readonly` as the default for family viewers. Only add an opt-in upload flow (using Android's zero-permission **Photo Picker** + Google Drive multipart upload into a designated "Family Uploads" folder) if you explicitly request `drive.file` scope when an organizer enables uploads.
+5. **Offline Smart Caching (Room + Coil Disk Cache Tuning)**
+   - Index already-fetched Drive `MediaItem` metadata in a **Room** cache for instant cold-boot browsing on airplanes/travel before network sync refreshes from Firestore and Drive.
+6. **Publishing to Google Play (Production Signing)**
+   - Create a real upload keystore (`upload-keystore.jks`), add its SHA-1 & SHA-256 fingerprints to **Firebase Console → Project Settings** and **Google Cloud OAuth Credentials**, enable R8 (`isMinifyEnabled = true`), and build an Android App Bundle (`./gradlew :app:bundleRelease`).
+7. **Splitting Into 3 Separate APKs (`phone`, `tablet`, `tv`) — Only If Needed**
+   - Today's universal APK works everywhere, but if you later add heavy TV-only or phone-only SDKs, define `flavorDimensions += "device"` with `phone`, `tablet`, and `tv` `productFlavors` in `app/build.gradle.kts` (see `Agent.md` §5 for the exact Gradle template).

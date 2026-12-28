@@ -1,6 +1,6 @@
 {
   "name": "Kinsfolk",
-  "description": "A zero-cost, permanent cinema-dark gallery connecting every family member's shared Google Drive photos and videos in one place.",
+  "description": "A Google Photos-inspired family media library and read-only shared Google Drive viewer for phones, tablets, and Android TVs.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
