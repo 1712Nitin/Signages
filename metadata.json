@@ -1,0 +1,6 @@
+{
+  "name": "Kinsfolk",
+  "description": "A zero-cost, permanent cinema-dark gallery connecting every family member's shared Google Drive photos and videos in one place.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
