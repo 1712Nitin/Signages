@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import com.example.data.logic.GalleryLogic
 import com.example.data.model.ConnectedFolder
 import com.example.data.model.FolderDiagnostic
+import com.example.data.model.FolderRole
 import com.example.data.model.IndexProgress
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaKind
@@ -49,6 +50,7 @@ data class FolderMetadataResult(
 
 data class IndexResult(
     val items: List<MediaItem>,
+    val musicOnlyItems: List<MediaItem> = emptyList(),
     val warnings: List<String>,
     val foldersScanned: Int,
     val folderDiagnostics: List<FolderDiagnostic>,
@@ -225,6 +227,7 @@ class DriveClient(
         val depth: Int,
         val resourceKey: String? = null,
         val driveId: String? = null,
+        val folderRole: FolderRole = FolderRole.MEDIA,
     )
 
     private data class ListChildrenResult(
@@ -329,6 +332,7 @@ class DriveClient(
                                 depth = 0,
                                 resourceKey = meta.resourceKey,
                                 driveId = meta.driveId,
+                                folderRole = folder.folderRole,
                             )
                         )
                     }
@@ -351,6 +355,7 @@ class DriveClient(
                             rootFolderLabel = folder.label,
                             depth = 0,
                             resourceKey = folder.resourceKey,
+                            folderRole = folder.folderRole,
                         )
                     )
                 }
@@ -364,6 +369,7 @@ class DriveClient(
                         rootFolderLabel = folder.label,
                         depth = 0,
                         resourceKey = folder.resourceKey,
+                        folderRole = folder.folderRole,
                     )
                 )
             }
@@ -372,18 +378,19 @@ class DriveClient(
         val visitedFolders = HashSet<String>()
         val seenFileIds = HashSet<String>()
         val items = mutableListOf<MediaItem>()
+        val musicOnlyItems = mutableListOf<MediaItem>()
         var foldersScanned = 0
 
-        while (queue.isNotEmpty() && foldersScanned < MAX_FOLDERS_PER_SYNC && items.size < MAX_ITEMS_PER_SYNC) {
+        while (queue.isNotEmpty() && foldersScanned < MAX_FOLDERS_PER_SYNC && (items.size + musicOnlyItems.size) < MAX_ITEMS_PER_SYNC) {
             coroutineContext.ensureActive()
             val current = queue.removeFirst()
             if (!visitedFolders.add(current.folderId)) continue
 
             foldersScanned += 1
-            onProgress(IndexProgress(foldersScanned, items.size, current.folderName))
+            onProgress(IndexProgress(foldersScanned, items.size + musicOnlyItems.size, current.folderName))
 
             try {
-                val maxRemaining = MAX_ITEMS_PER_SYNC - items.size
+                val maxRemaining = MAX_ITEMS_PER_SYNC - (items.size + musicOnlyItems.size)
                 var listing = if (!current.driveId.isNullOrBlank()) {
                     listFolderChildrenAllPages(
                         accessToken = accessToken,
@@ -445,6 +452,7 @@ class DriveClient(
                                         rootFolderLabel = current.rootFolderLabel,
                                         depth = current.depth + 1,
                                         resourceKey = fileRk,
+                                        folderRole = current.folderRole,
                                     )
                                 )
                             }
@@ -461,10 +469,20 @@ class DriveClient(
                                 val targetJson = fetchJson(targetUrl, accessToken)
                                 val normalized = normalizeJsonFile(targetJson, current)
                                 if (normalized != null) {
-                                    seenFileIds.add(normalized.id)
-                                    items.add(normalized)
-                                    diagnostics[current.rootFolderId]?.let {
-                                        diagnostics[current.rootFolderId] = it.copy(fileCount = it.fileCount + 1)
+                                    if (current.folderRole == FolderRole.MUSIC) {
+                                        if (normalized.kind == MediaKind.AUDIO) {
+                                            seenFileIds.add(normalized.id)
+                                            musicOnlyItems.add(normalized)
+                                            diagnostics[current.rootFolderId]?.let {
+                                                diagnostics[current.rootFolderId] = it.copy(fileCount = it.fileCount + 1)
+                                            }
+                                        }
+                                    } else {
+                                        seenFileIds.add(normalized.id)
+                                        items.add(normalized)
+                                        diagnostics[current.rootFolderId]?.let {
+                                            diagnostics[current.rootFolderId] = it.copy(fileCount = it.fileCount + 1)
+                                        }
                                     }
                                 }
                             } catch (e: DriveAuthError) {
@@ -491,6 +509,7 @@ class DriveClient(
                                     depth = current.depth + 1,
                                     resourceKey = fileRk,
                                     driveId = file.optString("driveId").takeIf { it.isNotBlank() } ?: current.driveId,
+                                    folderRole = current.folderRole,
                                 )
                             )
                         }
@@ -500,10 +519,20 @@ class DriveClient(
                     if (id in seenFileIds) continue
                     val normalized = normalizeJsonFile(file, current)
                     if (normalized != null) {
-                        seenFileIds.add(normalized.id)
-                        items.add(normalized)
-                        diagnostics[current.rootFolderId]?.let {
-                            diagnostics[current.rootFolderId] = it.copy(fileCount = it.fileCount + 1)
+                        if (current.folderRole == FolderRole.MUSIC) {
+                            if (normalized.kind == MediaKind.AUDIO) {
+                                seenFileIds.add(normalized.id)
+                                musicOnlyItems.add(normalized)
+                                diagnostics[current.rootFolderId]?.let {
+                                    diagnostics[current.rootFolderId] = it.copy(fileCount = it.fileCount + 1)
+                                }
+                            }
+                        } else {
+                            seenFileIds.add(normalized.id)
+                            items.add(normalized)
+                            diagnostics[current.rootFolderId]?.let {
+                                diagnostics[current.rootFolderId] = it.copy(fileCount = it.fileCount + 1)
+                            }
                         }
                     }
                 }
@@ -518,9 +547,10 @@ class DriveClient(
             }
         }
 
-        onProgress(IndexProgress(foldersScanned, items.size, ""))
+        onProgress(IndexProgress(foldersScanned, items.size + musicOnlyItems.size, ""))
         return IndexResult(
             items = items,
+            musicOnlyItems = musicOnlyItems,
             warnings = warnings,
             foldersScanned = foldersScanned,
             folderDiagnostics = diagnostics.values.toList(),

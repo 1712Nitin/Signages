@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -56,6 +57,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ConnectedFolder
 import com.example.data.model.FolderDiagnostic
+import com.example.data.model.FolderRole
 import com.example.data.model.SharedFolderCandidate
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.openSafeHttpsUrl
@@ -72,8 +74,9 @@ fun FolderManagerDialog(
     candidateError: String?,
     inviteCode: String?,
     workspaceName: String,
-    onConnectInput: (String) -> Unit,
-    onConnectCandidate: (SharedFolderCandidate) -> Unit,
+    initialFolderRole: FolderRole = FolderRole.MEDIA,
+    onConnectInput: (String, FolderRole) -> Unit,
+    onConnectCandidate: (SharedFolderCandidate, FolderRole) -> Unit,
     onDisconnectFolder: (String) -> Unit,
     onSwitchCandidateTab: (sharedOnly: Boolean) -> Unit,
     onRefreshSync: () -> Unit,
@@ -82,6 +85,7 @@ fun FolderManagerDialog(
 ) {
     val context = LocalContext.current
     var linkInput by remember { mutableStateOf("") }
+    var selectedRole by remember(initialFolderRole) { mutableStateOf(initialFolderRole) }
     val diagMap = remember(diagnostics) { diagnostics.associateBy { it.id } }
     val connectedIds = remember(connectedFolders) { connectedFolders.map { it.id }.toSet() }
 
@@ -132,6 +136,25 @@ fun FolderManagerDialog(
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("Connect by link or ID", style = MaterialTheme.typography.titleSmall)
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = selectedRole == FolderRole.MEDIA,
+                                        onClick = { selectedRole = FolderRole.MEDIA },
+                                        leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Photos & Videos") },
+                                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).testTag("folder_role_media"),
+                                    )
+                                    FilterChip(
+                                        selected = selectedRole == FolderRole.MUSIC,
+                                        onClick = { selectedRole = FolderRole.MUSIC },
+                                        leadingIcon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Music Only") },
+                                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).testTag("folder_role_music"),
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = linkInput,
                                     onValueChange = { linkInput = it },
@@ -144,7 +167,7 @@ fun FolderManagerDialog(
                                     Button(
                                         onClick = {
                                             if (linkInput.isNotBlank()) {
-                                                onConnectInput(linkInput)
+                                                onConnectInput(linkInput, selectedRole)
                                                 linkInput = ""
                                             }
                                         },
@@ -152,7 +175,7 @@ fun FolderManagerDialog(
                                     ) {
                                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Connect")
+                                        Text(if (selectedRole == FolderRole.MUSIC) "Add Music" else "Connect")
                                     }
                                     OutlinedButton(
                                         onClick = onRefreshSync,
@@ -241,18 +264,29 @@ fun FolderManagerDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
-                                        imageVector = if (diag?.error != null) Icons.Rounded.WarningAmber else Icons.Rounded.Folder,
+                                        imageVector = when {
+                                            diag?.error != null -> Icons.Rounded.WarningAmber
+                                            folder.folderRole == FolderRole.MUSIC -> Icons.Rounded.LibraryMusic
+                                            else -> Icons.Rounded.Folder
+                                        },
                                         contentDescription = null,
                                         tint = if (diag?.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(folder.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val roleLabel = if (folder.folderRole == FolderRole.MUSIC) "Music only · " else ""
                                         if (diag?.error != null) {
                                             Text(diag.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                         } else if (diag != null) {
                                             Text(
-                                                "${diag.fileCount} files · ${diag.subfolderCount} subfolders",
+                                                "${roleLabel}${diag.fileCount} files · ${diag.subfolderCount} subfolders",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        } else if (folder.folderRole == FolderRole.MUSIC) {
+                                            Text(
+                                                "Music only",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -345,10 +379,10 @@ fun FolderManagerDialog(
                                         )
                                     } else {
                                         OutlinedButton(
-                                            onClick = { onConnectCandidate(cand) },
+                                            onClick = { onConnectCandidate(cand, selectedRole) },
                                             modifier = Modifier.tvFocusRing(RoundedCornerShape(50)),
                                         ) {
-                                            Text("Add")
+                                            Text(if (selectedRole == FolderRole.MUSIC) "Add Music" else "Add")
                                         }
                                     }
                                 }

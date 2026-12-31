@@ -53,7 +53,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val app = application as KinsfolkApp
             val themeMode by app.preferencesStore.themeMode.collectAsStateWithLifecycle(ThemeMode.SYSTEM)
-            KinsfolkTheme(themeMode = themeMode) {
+            val setizenConfig by app.preferencesStore.setizenConfig.collectAsStateWithLifecycle(
+                com.example.data.model.SetizenConfig()
+            )
+            KinsfolkTheme(themeMode = themeMode, setizenConfig = setizenConfig) {
                 KinsfolkRoot(app = app, themeMode = themeMode)
             }
         }
@@ -103,7 +106,8 @@ private fun KinsfolkRoot(
         val next = when (themeMode) {
             ThemeMode.SYSTEM -> ThemeMode.LIGHT
             ThemeMode.LIGHT -> ThemeMode.DARK
-            ThemeMode.DARK -> ThemeMode.SYSTEM
+            ThemeMode.DARK -> ThemeMode.SETIZEN
+            ThemeMode.SETIZEN -> ThemeMode.SYSTEM
         }
         scope.launch { app.preferencesStore.setThemeMode(next) }
     }
@@ -164,6 +168,7 @@ private fun KinsfolkRoot(
                     val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                     val repo = WorkspaceRepository(db = db, auth = Firebase.auth)
                     KinsfolkViewModel(
+                        appContext = app.applicationContext,
                         workspaceRepo = repo,
                         driveClient = app.driveClient,
                         preferencesStore = app.preferencesStore,

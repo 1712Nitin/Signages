@@ -5,9 +5,13 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AudioRepeatMode
+import com.example.data.model.SetizenConfig
 import com.example.data.model.SlideshowConfig
 import com.example.data.model.SortOrder
 import com.example.ui.theme.ThemeMode
@@ -25,8 +29,20 @@ class PreferencesStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val SLIDESHOW_INTERVAL = intPreferencesKey("slideshow_interval_sec")
+        val SLIDESHOW_FADE_DURATION = intPreferencesKey("slideshow_fade_duration_ms")
+        val SLIDESHOW_FADE_COLOR = longPreferencesKey("slideshow_fade_color_hex")
         val SLIDESHOW_SHUFFLE = booleanPreferencesKey("slideshow_shuffle")
         val SLIDESHOW_REPEAT = booleanPreferencesKey("slideshow_repeat")
+        val SLIDESHOW_MUSIC_ENABLED = booleanPreferencesKey("slideshow_music_enabled")
+        val SLIDESHOW_MUSIC_FOLDER_ID = stringPreferencesKey("slideshow_music_folder_id")
+        val SLIDESHOW_MUSIC_SHUFFLE = booleanPreferencesKey("slideshow_music_shuffle")
+        val SLIDESHOW_MUSIC_REPEAT = stringPreferencesKey("slideshow_music_repeat")
+        val SLIDESHOW_MUSIC_VOLUME = floatPreferencesKey("slideshow_music_volume")
+        val SETIZEN_WALLPAPER_PRESET = stringPreferencesKey("setizen_wallpaper_preset")
+        val SETIZEN_CUSTOM_WALLPAPER = stringPreferencesKey("setizen_custom_wallpaper_path")
+        val SETIZEN_DIM_OPACITY = floatPreferencesKey("setizen_dim_opacity")
+        val SETIZEN_BLUR_RADIUS = floatPreferencesKey("setizen_blur_radius_dp")
+        val SETIZEN_AMBIENT_MOTION = booleanPreferencesKey("setizen_ambient_motion")
         val RECENTLY_VIEWED = stringPreferencesKey("recently_viewed_ids")
     }
 
@@ -41,8 +57,25 @@ class PreferencesStore(private val context: Context) {
     val slideshowConfig: Flow<SlideshowConfig> = context.kinsfolkDataStore.data.map { prefs ->
         SlideshowConfig(
             intervalSeconds = (prefs[Keys.SLIDESHOW_INTERVAL] ?: 5).coerceIn(2, 30),
+            fadeDurationMs = (prefs[Keys.SLIDESHOW_FADE_DURATION] ?: 600).coerceIn(0, 1500),
+            fadeColorHex = prefs[Keys.SLIDESHOW_FADE_COLOR] ?: 0xFF000000L,
             shuffle = prefs[Keys.SLIDESHOW_SHUFFLE] ?: false,
             repeat = prefs[Keys.SLIDESHOW_REPEAT] ?: true,
+            musicEnabled = prefs[Keys.SLIDESHOW_MUSIC_ENABLED] ?: false,
+            musicFolderId = prefs[Keys.SLIDESHOW_MUSIC_FOLDER_ID]?.takeIf { it.isNotBlank() },
+            musicShuffle = prefs[Keys.SLIDESHOW_MUSIC_SHUFFLE] ?: false,
+            musicRepeatMode = AudioRepeatMode.fromStored(prefs[Keys.SLIDESHOW_MUSIC_REPEAT]),
+            musicVolume = (prefs[Keys.SLIDESHOW_MUSIC_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
+        )
+    }
+
+    val setizenConfig: Flow<SetizenConfig> = context.kinsfolkDataStore.data.map { prefs ->
+        SetizenConfig(
+            wallpaperPresetId = prefs[Keys.SETIZEN_WALLPAPER_PRESET]?.takeIf { it.isNotBlank() } ?: "neon_city",
+            customWallpaperPath = prefs[Keys.SETIZEN_CUSTOM_WALLPAPER]?.takeIf { it.isNotBlank() },
+            dimOpacity = (prefs[Keys.SETIZEN_DIM_OPACITY] ?: 0.56f).coerceIn(0.2f, 0.85f),
+            blurRadiusDp = (prefs[Keys.SETIZEN_BLUR_RADIUS] ?: 18f).coerceIn(4f, 32f),
+            ambientMotionEnabled = prefs[Keys.SETIZEN_AMBIENT_MOTION] ?: true,
         )
     }
 
@@ -65,8 +98,33 @@ class PreferencesStore(private val context: Context) {
     suspend fun setSlideshowConfig(config: SlideshowConfig) {
         context.kinsfolkDataStore.edit {
             it[Keys.SLIDESHOW_INTERVAL] = config.intervalSeconds.coerceIn(2, 30)
+            it[Keys.SLIDESHOW_FADE_DURATION] = config.fadeDurationMs.coerceIn(0, 1500)
+            it[Keys.SLIDESHOW_FADE_COLOR] = config.fadeColorHex
             it[Keys.SLIDESHOW_SHUFFLE] = config.shuffle
             it[Keys.SLIDESHOW_REPEAT] = config.repeat
+            it[Keys.SLIDESHOW_MUSIC_ENABLED] = config.musicEnabled
+            if (config.musicFolderId.isNullOrBlank()) {
+                it.remove(Keys.SLIDESHOW_MUSIC_FOLDER_ID)
+            } else {
+                it[Keys.SLIDESHOW_MUSIC_FOLDER_ID] = config.musicFolderId
+            }
+            it[Keys.SLIDESHOW_MUSIC_SHUFFLE] = config.musicShuffle
+            it[Keys.SLIDESHOW_MUSIC_REPEAT] = config.musicRepeatMode.name
+            it[Keys.SLIDESHOW_MUSIC_VOLUME] = config.musicVolume.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun setSetizenConfig(config: SetizenConfig) {
+        context.kinsfolkDataStore.edit {
+            it[Keys.SETIZEN_WALLPAPER_PRESET] = config.wallpaperPresetId
+            if (config.customWallpaperPath.isNullOrBlank()) {
+                it.remove(Keys.SETIZEN_CUSTOM_WALLPAPER)
+            } else {
+                it[Keys.SETIZEN_CUSTOM_WALLPAPER] = config.customWallpaperPath
+            }
+            it[Keys.SETIZEN_DIM_OPACITY] = config.dimOpacity.coerceIn(0.2f, 0.85f)
+            it[Keys.SETIZEN_BLUR_RADIUS] = config.blurRadiusDp.coerceIn(4f, 32f)
+            it[Keys.SETIZEN_AMBIENT_MOTION] = config.ambientMotionEnabled
         }
     }
 

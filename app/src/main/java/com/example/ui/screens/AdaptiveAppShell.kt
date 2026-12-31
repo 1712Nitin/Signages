@@ -63,15 +63,19 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.FolderRole
 import com.example.data.model.LibraryScope
 import com.example.data.model.MediaKind
 import com.example.ui.AlbumSelection
@@ -79,16 +83,24 @@ import com.example.ui.KinsfolkUiState
 import com.example.ui.KinsfolkViewModel
 import com.example.ui.NavTab
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.MusicMiniPlayer
+import com.example.ui.components.MusicPlayerDialog
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.PinKeypadDialog
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.isTelevisionDevice
 import com.example.ui.components.sharePlainText
 import com.example.ui.components.tvFocusRing
+import com.example.ui.theme.LocalIsSetizen
+import com.example.ui.theme.SetizenWallpaperHost
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.setizenGlass
 import com.example.ui.viewer.FilePreviewOverlay
 import com.example.ui.viewer.PhotoViewerOverlay
+import com.example.ui.viewer.SlideshowStudioDialog
 import com.example.ui.viewer.VideoPlayerOverlay
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material3.OutlinedButton
 
 private fun tabIcon(tab: NavTab): ImageVector = when (tab) {
     NavTab.PHOTOS -> Icons.Rounded.Photo
@@ -108,6 +120,8 @@ fun AdaptiveAppShell(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val isTv = remember(context) { context.isTelevisionDevice() }
+    val isSetizen = LocalIsSetizen.current
+    val audioState by viewModel.audioState.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
@@ -119,6 +133,10 @@ fun AdaptiveAppShell(
         BackHandler { viewModel.clearSelection() }
     }
 
+    SetizenWallpaperHost(
+        enabled = isSetizen,
+        config = state.setizenConfig,
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp || isTv
         val photoCols = when {
@@ -240,8 +258,9 @@ fun AdaptiveAppShell(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.background,
                     ),
+                    modifier = Modifier.setizenGlass(shape = RoundedCornerShape(0.dp), tintAlpha = 0.44f, borderAlpha = 0.25f),
                 )
             }
         }
@@ -278,11 +297,7 @@ fun AdaptiveAppShell(
                         onItemLongClick = { item -> viewModel.enterSelectionMode(item.id) },
                         onConnectFolders = { viewModel.setShowFolderManager(true) },
                         onReconnectDrive = { viewModel.connectDrivePressed() },
-                        onStartSlideshow = {
-                            val firstPhoto = state.visibleItems.firstOrNull { it.kind == MediaKind.PHOTO }
-                                ?: state.visibleItems.firstOrNull()
-                            if (firstPhoto != null) viewModel.openViewer(firstPhoto.id, startSlideshow = true)
-                        },
+                        onStartSlideshow = { viewModel.openSlideshowStudio() },
                         onOpenSetupGuide = { viewModel.setShowSetupGuide(true) },
                         onEnterSelectionMode = { viewModel.enterSelectionMode() },
                         modifier = Modifier.weight(1f),
@@ -302,7 +317,9 @@ fun AdaptiveAppShell(
                         albumGridCols = albumCols,
                         photoGridCols = photoCols,
                         inviteCode = state.activeWorkspace?.inviteCode,
+                        isMusicPlaying = audioState.isPlaying,
                         onCreateAlbum = { viewModel.setShowCreateAlbumDialog(true) },
+                        onOpenMusicPlayer = { viewModel.setShowMusicPlayerSheet(true) },
                         onOpenCustomAlbum = { viewModel.openCustomAlbum(it) },
                         onOpenDriveAlbum = { id, name -> viewModel.openDriveAlbum(id, name) },
                         onCloseAlbumDetail = { viewModel.closeAlbumDetail() },
@@ -316,11 +333,7 @@ fun AdaptiveAppShell(
                         },
                         onItemLongClick = { item -> viewModel.enterSelectionMode(item.id) },
                         onEnterSelectionMode = { viewModel.enterSelectionMode() },
-                        onStartSlideshow = {
-                            val first = state.visibleItems.firstOrNull { it.kind == MediaKind.PHOTO }
-                                ?: state.visibleItems.firstOrNull()
-                            if (first != null) viewModel.openViewer(first.id, startSlideshow = true)
-                        },
+                        onStartSlideshow = { viewModel.openSlideshowStudio() },
                         modifier = Modifier.weight(1f),
                     )
                     NavTab.SEARCH -> SearchScreen(
@@ -349,6 +362,9 @@ fun AdaptiveAppShell(
                         scope = state.libraryScope,
                         workspaceName = state.activeWorkspace?.name ?: "Kinsfolk",
                         inviteCode = state.activeWorkspace?.inviteCode,
+                        isWorkspaceOwner = state.activeWorkspace?.ownerUid == viewModel.currentUserId,
+                        memberCount = state.activeWorkspace?.memberUids?.size ?: 1,
+                        workspaceCount = state.workspaces.size,
                         userEmail = viewModel.userEmail,
                         isOrganizerUnlocked = state.isOrganizerUnlocked,
                         favoriteCount = state.favoriteCount,
@@ -376,27 +392,49 @@ fun AdaptiveAppShell(
                         onEnterSelectionMode = { viewModel.enterSelectionMode() },
                         onOpenFolderManager = { viewModel.setShowFolderManager(true) },
                         onOpenInviteDialog = { viewModel.setShowInviteDialog(true) },
+                        onOpenSwitchArchive = { viewModel.setShowSwitchArchiveDialog(true) },
+                        onOpenJoinArchive = { viewModel.setShowJoinArchiveDialog(true) },
+                        onOpenCreateArchive = { viewModel.setShowCreateArchiveDialog(true) },
+                        onLeaveArchive = { viewModel.setShowLeaveArchiveConfirm(true) },
+                        onDeleteArchive = { viewModel.setShowDeleteArchiveConfirm(true) },
                         onChangePin = { viewModel.startChangePinFlow() },
                         onToggleOrganizerLock = { viewModel.requestUnlockOrLock() },
                         onOpenThemeDialog = { viewModel.setShowThemeDialog(true) },
+                        onOpenSetizenStudio = { viewModel.setShowSetizenStudio(true) },
                         onOpenSetupGuide = { viewModel.setShowSetupGuide(true) },
                         onSignOut = onSignOut,
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                // Compact persistent background music mini-player docked across all tabs
+                if (audioState.tracks.isNotEmpty()) {
+                    MusicMiniPlayer(
+                        audioState = audioState,
+                        onOpenFullPlayer = { viewModel.setShowMusicPlayerSheet(true) },
+                        onPlayPause = { viewModel.audioController.playPause() },
+                        onNext = { viewModel.audioController.next() },
+                        onStop = { viewModel.audioController.stop() },
+                    )
+                }
             }
         }
+
+        val shellBg = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.background
+        val chromeBg = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
 
         if (isWide) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(shellBg)
                     .padding(overscanPad),
             ) {
                 NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxHeight(),
+                    containerColor = chromeBg,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .setizenGlass(shape = RoundedCornerShape(18.dp), tintAlpha = 0.44f, borderAlpha = 0.3f),
                 ) {
                     Spacer(Modifier.height(12.dp))
                     NavTab.entries.forEach { tab ->
@@ -412,7 +450,7 @@ fun AdaptiveAppShell(
                 Scaffold(
                     topBar = topBarContent,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = shellBg,
                     contentWindowInsets = WindowInsets(0),
                     modifier = Modifier.weight(1f),
                 ) { innerPadding ->
@@ -427,10 +465,11 @@ fun AdaptiveAppShell(
             Scaffold(
                 topBar = topBarContent,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = shellBg,
                 bottomBar = {
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        containerColor = chromeBg,
+                        modifier = Modifier.setizenGlass(shape = RoundedCornerShape(0.dp), tintAlpha = 0.5f, borderAlpha = 0.28f),
                     ) {
                         NavTab.entries.forEach { tab ->
                             NavigationBarItem(
@@ -468,6 +507,8 @@ fun AdaptiveAppShell(
                     onToggleInfo = { viewModel.toggleInfoPanel() },
                     onCloseInfo = { viewModel.setInfoPanelVisible(false) },
                     onDownload = { viewModel.downloadItems(context, listOf(activeViewerItem)) },
+                    onVideoOpened = { viewModel.audioController.pauseForVideo() },
+                    onVideoClosed = { viewModel.audioController.resumeAfterVideo() },
                 )
                 MediaKind.PHOTO -> PhotoViewerOverlay(
                     items = viewerList,
@@ -477,7 +518,13 @@ fun AdaptiveAppShell(
                     showInfoPanel = state.showInfoPanel,
                     startInSlideshow = state.startSlideshowOnOpen,
                     slideshowConfig = state.slideshowConfig,
+                    audioState = audioState,
                     onUpdateSlideshowConfig = { viewModel.updateSlideshowConfig(it) },
+                    onOpenSlideshowStudio = { viewModel.openSlideshowStudio() },
+                    onToggleMusicPlayPause = { viewModel.audioController.playPause() },
+                    onNextMusicTrack = { viewModel.audioController.next() },
+                    onToggleMusicMute = { viewModel.audioController.toggleMute() },
+                    onOpenMusicQueue = { viewModel.setShowMusicPlayerSheet(true) },
                     onSelectItem = { viewModel.selectViewerItem(it) },
                     onClose = { viewModel.closeViewer() },
                     onToggleInfo = { viewModel.toggleInfoPanel() },
@@ -534,19 +581,20 @@ fun AdaptiveAppShell(
                 candidateError = state.candidateError,
                 inviteCode = state.activeWorkspace?.inviteCode,
                 workspaceName = state.activeWorkspace?.name ?: "Kinsfolk",
-                onConnectInput = { viewModel.connectFolderFromInput(it) },
-                onConnectCandidate = { viewModel.connectFolderCandidate(it) },
+                initialFolderRole = state.folderManagerInitialRole,
+                onConnectInput = { input, role -> viewModel.connectFolderFromInput(input, role) },
+                onConnectCandidate = { cand, role -> viewModel.connectFolderCandidate(cand, role) },
                 onDisconnectFolder = { viewModel.disconnectFolder(it) },
                 onSwitchCandidateTab = { viewModel.loadFolderCandidates(it) },
                 onRefreshSync = { viewModel.syncDriveNow() },
-                onNotify = { /* handled via snackbar */ },
+                onNotify = { viewModel.showMessage(it) },
                 onDismiss = { viewModel.setShowFolderManager(false) },
             )
         }
 
         if (state.showSetupGuide) {
             SetupGuideDialog(
-                onNotify = {},
+                onNotify = { viewModel.showMessage(it) },
                 onDismiss = { viewModel.setShowSetupGuide(false) },
             )
         }
@@ -555,7 +603,131 @@ fun AdaptiveAppShell(
             ThemeSelectorDialog(
                 current = state.themeMode,
                 onSelect = { viewModel.setThemeMode(it) },
+                onCustomizeSetizen = {
+                    viewModel.setShowThemeDialog(false)
+                    viewModel.setShowSetizenStudio(true)
+                },
                 onDismiss = { viewModel.setShowThemeDialog(false) },
+            )
+        }
+
+        if (state.showSetizenStudio) {
+            SetizenStudioDialog(
+                config = state.setizenConfig,
+                onUpdateConfig = { viewModel.updateSetizenConfig(it) },
+                onApplySetizenTheme = { viewModel.setThemeMode(ThemeMode.SETIZEN) },
+                onNotify = { viewModel.showMessage(it) },
+                onDismiss = { viewModel.setShowSetizenStudio(false) },
+            )
+        }
+
+        if (state.showSlideshowStudio) {
+            SlideshowStudioDialog(
+                initialConfig = state.slideshowConfig,
+                musicFolderOptions = state.musicFolderOptions,
+                photoCount = state.visibleItems.size,
+                onAddMusicFolder = {
+                    viewModel.closeSlideshowStudio()
+                    viewModel.setShowFolderManager(true, initialRole = FolderRole.MUSIC)
+                },
+                onOpenQueueEditor = { updatedCfg ->
+                    val chosen = state.musicFolderOptions.firstOrNull { it.folderId == updatedCfg.musicFolderId }
+                        ?: state.musicFolderOptions.firstOrNull { it.tracks.isNotEmpty() }
+                    if (chosen != null && chosen.tracks.isNotEmpty()) {
+                        viewModel.audioController.loadQueue(
+                            tracks = chosen.tracks,
+                            folderId = chosen.folderId,
+                            folderName = chosen.label,
+                            shuffle = updatedCfg.musicShuffle,
+                            repeatMode = updatedCfg.musicRepeatMode,
+                            volume = updatedCfg.musicVolume,
+                            autoPlay = false,
+                        )
+                    }
+                    viewModel.setShowMusicPlayerSheet(true)
+                },
+                onSaveConfig = { viewModel.updateSlideshowConfig(it) },
+                onStartSlideshow = { viewModel.startSlideshowFromStudio(it) },
+                onDismiss = { viewModel.closeSlideshowStudio() },
+            )
+        }
+
+        if (state.showMusicPlayerSheet) {
+            MusicPlayerDialog(
+                audioState = audioState,
+                folderOptions = state.musicFolderOptions,
+                onSelectFolder = { viewModel.playMusicFromFolder(it) },
+                onAddMusicFolder = {
+                    viewModel.setShowMusicPlayerSheet(false)
+                    viewModel.setShowFolderManager(true, initialRole = FolderRole.MUSIC)
+                },
+                onPlayPause = { viewModel.audioController.playPause() },
+                onNext = { viewModel.audioController.next() },
+                onPrevious = { viewModel.audioController.previous() },
+                onSeekTo = { viewModel.audioController.seekTo(it) },
+                onToggleShuffle = { viewModel.audioController.toggleShuffle() },
+                onCycleRepeat = { viewModel.audioController.cycleRepeatMode() },
+                onVolumeChange = { viewModel.audioController.setVolume(it) },
+                onToggleMute = { viewModel.audioController.toggleMute() },
+                onPlayTrackAt = { viewModel.audioController.playTrackAt(it) },
+                onMoveTrack = { from, to -> viewModel.audioController.moveTrack(from, to) },
+                onRemoveTrack = { viewModel.audioController.removeTrack(it) },
+                onStop = { viewModel.audioController.stop() },
+                onDismiss = { viewModel.setShowMusicPlayerSheet(false) },
+            )
+        }
+
+        if (state.showSwitchArchiveDialog) {
+            SwitchArchiveDialog(
+                workspaces = state.workspaces,
+                activeWorkspaceId = state.activeWorkspace?.docId,
+                currentUserId = viewModel.currentUserId,
+                onSwitchTo = { viewModel.switchToWorkspace(it) },
+                onJoinWithCode = { viewModel.setShowJoinArchiveDialog(true) },
+                onCreateNew = { viewModel.setShowCreateArchiveDialog(true) },
+                onDismiss = { viewModel.setShowSwitchArchiveDialog(false) },
+            )
+        }
+
+        if (state.showJoinArchiveDialog) {
+            JoinArchiveDialog(
+                isBusy = state.workspaceBusy,
+                errorMessage = state.workspaceError,
+                onJoin = { viewModel.joinWorkspace(it) },
+                onDismiss = { viewModel.setShowJoinArchiveDialog(false) },
+            )
+        }
+
+        if (state.showCreateArchiveDialog) {
+            CreateArchiveDialog(
+                isBusy = state.workspaceBusy,
+                errorMessage = state.workspaceError,
+                onCreate = { name, pin -> viewModel.createWorkspace(name, pin) },
+                onDismiss = { viewModel.setShowCreateArchiveDialog(false) },
+            )
+        }
+
+        if (state.showDeleteArchiveConfirm) {
+            val wsName = state.activeWorkspace?.name ?: "this archive"
+            ConfirmActionDialog(
+                title = "Delete \"$wsName\"?",
+                body = "This permanently deletes this Family Archive's workspace, invite code, custom albums, and flags from Firestore. Your Google Drive photos, videos, and songs remain completely untouched.",
+                confirmLabel = "Delete Archive",
+                destructive = true,
+                onConfirm = { viewModel.deleteActiveWorkspace() },
+                onDismiss = { viewModel.setShowDeleteArchiveConfirm(false) },
+            )
+        }
+
+        if (state.showLeaveArchiveConfirm) {
+            val wsName = state.activeWorkspace?.name ?: "this archive"
+            ConfirmActionDialog(
+                title = "Leave \"$wsName\"?",
+                body = "You'll be removed from this family archive and taken back to another archive or onboarding where you can join with a different code.",
+                confirmLabel = "Leave Archive",
+                destructive = true,
+                onConfirm = { viewModel.leaveActiveWorkspace() },
+                onDismiss = { viewModel.setShowLeaveArchiveConfirm(false) },
             )
         }
 
@@ -671,23 +843,26 @@ fun AdaptiveAppShell(
             )
         }
     }
+    }
 }
 
 @Composable
 private fun ThemeSelectorDialog(
     current: ThemeMode,
     onSelect: (ThemeMode) -> Unit,
+    onCustomizeSetizen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Choose Theme") },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(
                     ThemeMode.SYSTEM to "Follow system theme",
                     ThemeMode.LIGHT to "Light mode",
                     ThemeMode.DARK to "Dark mode",
+                    ThemeMode.SETIZEN to "Setizen · Cyberpunk glass & wallpapers",
                 ).forEach { (mode, label) ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -709,6 +884,15 @@ private fun ThemeSelectorDialog(
                         Spacer(Modifier.width(10.dp))
                         Text(label, style = MaterialTheme.typography.bodyLarge)
                     }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onCustomizeSetizen,
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(50)).testTag("open_setizen_studio_from_theme"),
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Customize Setizen Wallpapers")
                 }
             }
         },

@@ -227,6 +227,96 @@ class WorkspaceRepository(
         }
     }
 
+    suspend fun clearActiveWorkspace(userId: String): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user mismatch" }
+            val userRef = db.collection("users").document(uid)
+            val existing = userRef.get().await()
+            if (existing.exists()) {
+                userRef.update(
+                    mapOf(
+                        "activeWorkspaceId" to FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveWorkspace(
+        workspaceId: String,
+        fallbackWorkspaceId: String? = null,
+        displayName: String? = null,
+    ): Result<Unit> {
+        val path = "workspaces/$workspaceId"
+        return try {
+            val uid = requireUserId()
+            db.collection("workspaces").document(workspaceId).update(
+                mapOf(
+                    "memberUids" to FieldValue.arrayRemove(uid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            if (!fallbackWorkspaceId.isNullOrBlank()) {
+                saveActiveWorkspace(uid, fallbackWorkspaceId, displayName).getOrThrow()
+            } else {
+                clearActiveWorkspace(uid).getOrThrow()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWorkspace(
+        workspaceId: String,
+        inviteCode: String,
+        fallbackWorkspaceId: String? = null,
+        displayName: String? = null,
+    ): Result<Unit> {
+        var path = "workspaces/$workspaceId"
+        return try {
+            val uid = requireUserId()
+            val wsRef = db.collection("workspaces").document(workspaceId)
+            // Delete sub-buckets and invite before removing the workspace doc so ownerUid checks succeed.
+            val subBatch = db.batch()
+            listOf("folders", "albums", "flags").forEach { bucket ->
+                subBatch.delete(wsRef.collection("data").document(bucket))
+            }
+            if (inviteCode.isNotBlank()) {
+                subBatch.delete(db.collection("invites").document(inviteCode))
+            }
+            path = "workspaces/$workspaceId/data"
+            subBatch.commit().await()
+
+            path = "workspaces/$workspaceId"
+            wsRef.delete().await()
+
+            if (!fallbackWorkspaceId.isNullOrBlank()) {
+                saveActiveWorkspace(uid, fallbackWorkspaceId, displayName).getOrThrow()
+            } else {
+                clearActiveWorkspace(uid).getOrThrow()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateOrganizerPin(workspaceId: String, newPin: String): Result<Unit> {
         if (newPin.length != 4 || !newPin.all { it.isDigit() }) {
             return Result.failure(IllegalArgumentException("PIN must be 4 digits."))
@@ -260,6 +350,7 @@ class WorkspaceRepository(
                 "label" to folder.label.trim().ifEmpty { "Shared Folder" }.take(120),
                 "addedAtMs" to folder.addedAtMs,
                 "addedBy" to uid,
+                "folderRole" to folder.folderRole.name,
             )
             if (!folder.resourceKey.isNullOrBlank()) {
                 entry["resourceKey"] = folder.resourceKey
@@ -420,6 +511,7 @@ class WorkspaceRepository(
                 addedAtMs = (map["addedAtMs"] as? Number)?.toLong() ?: 0L,
                 resourceKey = (map["resourceKey"] as? String)?.takeIf { it.isNotBlank() },
                 addedBy = (map["addedBy"] as? String).orEmpty(),
+                folderRole = com.example.data.model.FolderRole.fromStored(map["folderRole"] as? String),
             )
         }.sortedBy { it.addedAtMs }
     }

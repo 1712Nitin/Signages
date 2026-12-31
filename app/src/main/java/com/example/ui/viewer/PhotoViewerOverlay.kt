@@ -2,6 +2,8 @@ package com.example.ui.viewer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -36,6 +38,8 @@ import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -44,12 +48,15 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -68,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -87,6 +95,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.logic.GalleryLogic
+import com.example.data.model.AudioQueueState
 import com.example.data.model.MediaFlags
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaKind
@@ -95,6 +104,8 @@ import com.example.ui.components.DriveMediaImage
 import com.example.ui.components.InfoPanelOverlayHost
 import com.example.ui.components.tvFocusRing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.random.Random
 
 /**
@@ -115,7 +126,13 @@ fun PhotoViewerOverlay(
     showInfoPanel: Boolean,
     startInSlideshow: Boolean,
     slideshowConfig: SlideshowConfig,
+    audioState: AudioQueueState = AudioQueueState(),
     onUpdateSlideshowConfig: (SlideshowConfig) -> Unit,
+    onOpenSlideshowStudio: () -> Unit = {},
+    onToggleMusicPlayPause: () -> Unit = {},
+    onNextMusicTrack: () -> Unit = {},
+    onToggleMusicMute: () -> Unit = {},
+    onOpenMusicQueue: () -> Unit = {},
     onSelectItem: (String) -> Unit,
     onClose: () -> Unit,
     onToggleInfo: () -> Unit,
@@ -126,6 +143,7 @@ fun PhotoViewerOverlay(
     onAddToAlbum: () -> Unit,
     onDownload: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val currentIndex = remember(items, activeItem.id) {
         items.indexOfFirst { it.id == activeItem.id }.coerceAtLeast(0)
     }
@@ -134,7 +152,16 @@ fun PhotoViewerOverlay(
     var isSlideshowActive by remember { mutableStateOf(startInSlideshow) }
     var showSlideshowOptions by remember { mutableStateOf(false) }
     var stageFocused by remember { mutableStateOf(false) }
+    var isTransitionFading by remember { mutableStateOf(false) }
     val stageFocusRequester = remember { FocusRequester() }
+
+    val fadeColor = remember(slideshowConfig.fadeColorHex) { Color(slideshowConfig.fadeColorHex) }
+    val fadeHalfMs = remember(slideshowConfig.fadeDurationMs) { (slideshowConfig.fadeDurationMs / 2).coerceAtLeast(0) }
+    val fadeOverlayAlpha by animateFloatAsState(
+        targetValue = if (isTransitionFading) 1f else 0f,
+        animationSpec = tween(durationMillis = fadeHalfMs.coerceAtLeast(1)),
+        label = "slideshow_fade_veil",
+    )
 
     var rotationDeg by remember(activeItem.id) { mutableFloatStateOf(0f) }
     var flipH by remember(activeItem.id) { mutableStateOf(false) }
@@ -142,6 +169,20 @@ fun PhotoViewerOverlay(
     var scale by remember(activeItem.id) { mutableFloatStateOf(1f) }
     var offset by remember(activeItem.id) { mutableStateOf(Offset.Zero) }
     var shuffleHistory by remember { mutableIntStateOf(0) }
+
+    val transitionToItem: (String) -> Unit = { targetId ->
+        if (fadeHalfMs > 0 && isSlideshowActive) {
+            scope.launch {
+                isTransitionFading = true
+                delay(fadeHalfMs.toLong())
+                onSelectItem(targetId)
+                delay(32L)
+                isTransitionFading = false
+            }
+        } else {
+            onSelectItem(targetId)
+        }
+    }
 
     val navigateNext: () -> Unit = {
         if (items.size > 1) {
@@ -158,14 +199,14 @@ fun PhotoViewerOverlay(
                 isSlideshowActive = false
                 currentIndex
             }
-            if (nextIdx != currentIndex) onSelectItem(items[nextIdx].id)
+            if (nextIdx != currentIndex) transitionToItem(items[nextIdx].id)
         }
     }
 
     val navigatePrev: () -> Unit = {
         if (items.size > 1) {
             val prevIdx = if (currentIndex - 1 >= 0) currentIndex - 1 else if (slideshowConfig.repeat) items.lastIndex else 0
-            if (prevIdx != currentIndex) onSelectItem(items[prevIdx].id)
+            if (prevIdx != currentIndex) transitionToItem(items[prevIdx].id)
         }
     }
 
@@ -309,6 +350,15 @@ fun PhotoViewerOverlay(
                         translationY = offset.y
                     },
             )
+            // Customizable dissolve color veil
+            if (fadeOverlayAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(fadeOverlayAlpha)
+                        .background(fadeColor),
+                )
+            }
         }
 
         // Prev / Next side arrows on wide screens or when controls visible
@@ -531,6 +581,65 @@ fun PhotoViewerOverlay(
                             ),
                             modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)),
                         )
+
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenSlideshowStudio,
+                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Studio") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                labelColor = Color.White,
+                                iconColor = Color.White,
+                            ),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).testTag("viewer_open_slideshow_studio"),
+                        )
+
+                        if (audioState.tracks.isNotEmpty()) {
+                            FilterChip(
+                                selected = audioState.isPlaying,
+                                onClick = onToggleMusicPlayPause,
+                                leadingIcon = {
+                                    Icon(
+                                        if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = { Text(audioState.currentTrack?.name?.take(18) ?: "Music") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color.White.copy(alpha = 0.16f),
+                                    labelColor = Color.White,
+                                    iconColor = Color.White,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)),
+                            )
+                            IconButton(
+                                onClick = onNextMusicTrack,
+                                modifier = Modifier.tvFocusRing(),
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next song", tint = Color.White)
+                            }
+                            IconButton(
+                                onClick = onToggleMusicMute,
+                                modifier = Modifier.tvFocusRing(),
+                            ) {
+                                Icon(
+                                    if (audioState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = if (audioState.isMuted) "Unmute music" else "Mute music",
+                                    tint = Color.White,
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenMusicQueue,
+                                modifier = Modifier.tvFocusRing(),
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = "Open music queue", tint = Color.White)
+                            }
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                 }

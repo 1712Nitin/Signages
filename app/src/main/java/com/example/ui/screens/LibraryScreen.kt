@@ -22,19 +22,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,13 +66,19 @@ import com.example.data.model.MediaFlags
 import com.example.data.model.MediaItem
 import com.example.ui.components.DriveMediaImage
 import com.example.ui.components.tvFocusRing
+import com.example.ui.theme.LocalIsSetizen
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.setizenGlass
+import androidx.compose.ui.graphics.Color
 
 @Composable
 fun LibraryScreen(
     scope: LibraryScope,
     workspaceName: String,
     inviteCode: String?,
+    isWorkspaceOwner: Boolean,
+    memberCount: Int,
+    workspaceCount: Int,
     userEmail: String,
     isOrganizerUnlocked: Boolean,
     favoriteCount: Int,
@@ -91,9 +103,15 @@ fun LibraryScreen(
     onEnterSelectionMode: () -> Unit,
     onOpenFolderManager: () -> Unit,
     onOpenInviteDialog: () -> Unit,
+    onOpenSwitchArchive: () -> Unit,
+    onOpenJoinArchive: () -> Unit,
+    onOpenCreateArchive: () -> Unit,
+    onLeaveArchive: () -> Unit,
+    onDeleteArchive: () -> Unit,
     onChangePin: () -> Unit,
     onToggleOrganizerLock: () -> Unit,
     onOpenThemeDialog: () -> Unit,
+    onOpenSetizenStudio: () -> Unit,
     onOpenSetupGuide: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -263,10 +281,12 @@ fun LibraryScreen(
         }
 
         item {
+            val isSetizen = LocalIsSetizen.current
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = if (isSetizen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.setizenGlass(shape = RoundedCornerShape(20.dp), tintAlpha = 0.48f),
             ) {
                 Column {
                     SettingsRow(
@@ -304,9 +324,17 @@ fun LibraryScreen(
                     SettingsRow(
                         icon = Icons.Rounded.Brightness6,
                         title = "Appearance",
-                        subtitle = "Current: ${themeMode.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                        subtitle = "Current: ${themeMode.displayName}",
                         onClick = onOpenThemeDialog,
                         testTag = "settings_theme_row",
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Setizen Studio",
+                        subtitle = "Cyberpunk wallpapers, frosted glass blur & ambient motion",
+                        onClick = onOpenSetizenStudio,
+                        testTag = "settings_setizen_studio_row",
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRow(
@@ -316,6 +344,69 @@ fun LibraryScreen(
                         onClick = onOpenSetupGuide,
                         testTag = "settings_guide_row",
                     )
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(6.dp))
+            Text("Archive Account & Recovery", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        item {
+            val isSetizen = LocalIsSetizen.current
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = if (isSetizen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.setizenGlass(shape = RoundedCornerShape(20.dp), tintAlpha = 0.48f),
+            ) {
+                Column {
+                    if (workspaceCount > 1) {
+                        SettingsRow(
+                            icon = Icons.Rounded.SwapHoriz,
+                            title = "Switch Family Archive",
+                            subtitle = "$workspaceName (${if (isWorkspaceOwner) "Creator" else "Member"} · $memberCount member(s))",
+                            onClick = onOpenSwitchArchive,
+                            testTag = "settings_switch_archive_row",
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    SettingsRow(
+                        icon = Icons.Rounded.GroupAdd,
+                        title = "Join Archive with Code",
+                        subtitle = "Switch to an existing family archive using an invite code",
+                        onClick = onOpenJoinArchive,
+                        testTag = "settings_join_archive_row",
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.Add,
+                        title = "Create New Family Archive",
+                        subtitle = "Start a separate archive on this Google account",
+                        onClick = onOpenCreateArchive,
+                        testTag = "settings_create_archive_row",
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (isWorkspaceOwner) {
+                        SettingsRow(
+                            icon = Icons.Rounded.DeleteForever,
+                            title = "Delete Family Archive",
+                            subtitle = "Permanently deletes \"$workspaceName\" metadata (Drive untouched)",
+                            onClick = onDeleteArchive,
+                            destructive = true,
+                            testTag = "settings_delete_archive_row",
+                        )
+                    } else {
+                        SettingsRow(
+                            icon = Icons.Rounded.ExitToApp,
+                            title = "Leave Family Archive",
+                            subtitle = "Remove your account from \"$workspaceName\"",
+                            onClick = onLeaveArchive,
+                            destructive = true,
+                            testTag = "settings_leave_archive_row",
+                        )
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRow(
                         icon = Icons.AutoMirrored.Rounded.Logout,
@@ -339,12 +430,15 @@ private fun UtilityTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isSetizen = LocalIsSetizen.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.tvFocusRing(RoundedCornerShape(16.dp)),
+        color = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (isSetizen) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .setizenGlass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.44f)
+            .tvFocusRing(RoundedCornerShape(16.dp)),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),

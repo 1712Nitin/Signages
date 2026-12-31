@@ -8,6 +8,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -16,17 +18,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.SetizenConfig
 
-enum class ThemeMode {
-    SYSTEM,
-    LIGHT,
-    DARK;
+enum class ThemeMode(val displayName: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    SETIZEN("Setizen");
 
     companion object {
         fun fromStored(raw: String?): ThemeMode =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
     }
 }
+
+val LocalIsSetizen = compositionLocalOf { false }
+val LocalSetizenConfig = compositionLocalOf { SetizenConfig() }
 
 // Pure Google Photos Light Mode tokens
 val GoogleBlueLight = Color(0xFF1A73E8)
@@ -51,6 +58,15 @@ val DarkInk = Color(0xFFE3E3E3)
 val DarkInkMuted = Color(0xFF9AA0A6)
 val DarkOutline = Color(0xFF3C4043)
 val DarkOutlineSubtle = Color(0xFF2F3133)
+
+// Setizen Cyberpunk Dark Mode tokens
+val SetizenVoid = Color(0xFF06070D)
+val SetizenGlassTint = Color(0xFF0B1021)
+val SetizenCyan = Color(0xFF00F0FF)
+val SetizenMagenta = Color(0xFFFF2E97)
+val SetizenViolet = Color(0xFF9D4EDD)
+val SetizenIce = Color(0xFFF0F6FF)
+val SetizenSlate = Color(0xFF94A3C4)
 
 private val LightColorScheme = lightColorScheme(
     primary = GoogleBlueLight,
@@ -110,6 +126,38 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF601410),
     errorContainer = Color(0xFF5C1D1A),
     onErrorContainer = Color(0xFFF9DEDC),
+)
+
+private val SetizenColorScheme = darkColorScheme(
+    primary = SetizenCyan,
+    onPrimary = Color(0xFF04141D),
+    primaryContainer = Color(0xFF083247),
+    onPrimaryContainer = Color(0xFFB8FBFF),
+    secondary = SetizenMagenta,
+    onSecondary = Color(0xFF280015),
+    secondaryContainer = Color(0xFF420E2E),
+    onSecondaryContainer = Color(0xFFFFC8E4),
+    tertiary = SetizenViolet,
+    onTertiary = Color(0xFF1A072E),
+    tertiaryContainer = Color(0xFF2D144B),
+    onTertiaryContainer = Color(0xFFEBD4FF),
+    background = SetizenVoid,
+    onBackground = SetizenIce,
+    surface = Color(0xFF0B1021),
+    onSurface = SetizenIce,
+    surfaceVariant = Color(0xFF141C33),
+    onSurfaceVariant = SetizenSlate,
+    surfaceContainerLowest = Color(0xFF05070C),
+    surfaceContainerLow = Color(0xB80B1021),
+    surfaceContainer = Color(0xCC111930),
+    surfaceContainerHigh = Color(0xDD182240),
+    surfaceContainerHighest = Color(0xEE1F2B4E),
+    outline = Color(0x5500F0FF),
+    outlineVariant = Color(0x337CEBFF),
+    error = Color(0xFFFF5C8A),
+    onError = Color(0xFF2D000F),
+    errorContainer = Color(0xFF4B0D24),
+    onErrorContainer = Color(0xFFFFD6E3),
 )
 
 val DisplayFontFamily = FontFamily(
@@ -213,6 +261,15 @@ val KinsfolkTypography = Typography(
     ),
 )
 
+val SetizenTypography = KinsfolkTypography.copy(
+    displayLarge = KinsfolkTypography.displayLarge.copy(letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold),
+    headlineLarge = KinsfolkTypography.headlineLarge.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold),
+    headlineMedium = KinsfolkTypography.headlineMedium.copy(letterSpacing = 0.9.sp, fontWeight = FontWeight.SemiBold),
+    headlineSmall = KinsfolkTypography.headlineSmall.copy(letterSpacing = 0.7.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = KinsfolkTypography.titleLarge.copy(letterSpacing = 0.6.sp, fontWeight = FontWeight.Bold),
+    labelSmall = KinsfolkTypography.labelSmall.copy(letterSpacing = 0.7.sp),
+)
+
 val KinsfolkShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
     small = RoundedCornerShape(8.dp),
@@ -224,18 +281,26 @@ val KinsfolkShapes = Shapes(
 @Composable
 fun KinsfolkTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    setizenConfig: SetizenConfig = SetizenConfig(),
     content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+    val isSetizen = themeMode == ThemeMode.SETIZEN
+    val colorScheme = when (themeMode) {
+        ThemeMode.SETIZEN -> SetizenColorScheme
+        ThemeMode.DARK -> DarkColorScheme
+        ThemeMode.LIGHT -> LightColorScheme
+        ThemeMode.SYSTEM -> if (isSystemInDarkTheme()) DarkColorScheme else LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-        typography = KinsfolkTypography,
-        shapes = KinsfolkShapes,
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalIsSetizen provides isSetizen,
+        LocalSetizenConfig provides setizenConfig,
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = if (isSetizen) SetizenTypography else KinsfolkTypography,
+            shapes = KinsfolkShapes,
+            content = content,
+        )
+    }
 }

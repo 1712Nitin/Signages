@@ -45,12 +45,40 @@ enum class LibraryScope {
     DUPLICATES,
 }
 
+enum class FolderRole(val label: String) {
+    MEDIA("Photos & Videos"),
+    MUSIC("Music Only");
+
+    companion object {
+        fun fromStored(raw: String?): FolderRole =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MEDIA
+    }
+}
+
+enum class AudioRepeatMode(val label: String) {
+    OFF("Off"),
+    ALL("All"),
+    ONE("One");
+
+    fun next(): AudioRepeatMode = when (this) {
+        OFF -> ALL
+        ALL -> ONE
+        ONE -> OFF
+    }
+
+    companion object {
+        fun fromStored(raw: String?): AudioRepeatMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ALL
+    }
+}
+
 data class ConnectedFolder(
     val id: String,
     val label: String,
     val addedAtMs: Long = System.currentTimeMillis(),
     val resourceKey: String? = null,
     val addedBy: String = "",
+    val folderRole: FolderRole = FolderRole.MEDIA,
 )
 
 data class MediaLocation(
@@ -180,9 +208,50 @@ data class GalleryFilters(
 
 data class SlideshowConfig(
     val intervalSeconds: Int = 5,
+    val fadeDurationMs: Int = 600,
+    val fadeColorHex: Long = 0xFF000000L,
     val shuffle: Boolean = false,
     val repeat: Boolean = true,
+    val musicEnabled: Boolean = false,
+    val musicFolderId: String? = null,
+    val musicShuffle: Boolean = false,
+    val musicRepeatMode: AudioRepeatMode = AudioRepeatMode.ALL,
+    val musicVolume: Float = 0.85f,
 )
+
+data class SetizenConfig(
+    val wallpaperPresetId: String = "neon_city",
+    val customWallpaperPath: String? = null,
+    val dimOpacity: Float = 0.56f,
+    val blurRadiusDp: Float = 18f,
+    val ambientMotionEnabled: Boolean = true,
+)
+
+data class MusicFolderOption(
+    val folderId: String,
+    val label: String,
+    val folderRole: FolderRole,
+    val tracks: List<MediaItem>,
+)
+
+data class AudioQueueState(
+    val tracks: List<MediaItem> = emptyList(),
+    val currentIndex: Int = 0,
+    val activeFolderId: String? = null,
+    val activeFolderName: String? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffle: Boolean = false,
+    val repeatMode: AudioRepeatMode = AudioRepeatMode.ALL,
+    val volume: Float = 0.85f,
+    val isMuted: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    val currentTrack: MediaItem?
+        get() = tracks.getOrNull(currentIndex)
+}
 
 @Keep
 @IgnoreExtraProperties

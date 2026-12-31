@@ -3,6 +3,7 @@ package com.example.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.audio.BackgroundAudioController
 import com.example.data.auth.GoogleDriveAuthManager
 import com.example.data.drive.DriveAuthError
 import com.example.data.drive.DriveClient
@@ -10,19 +11,24 @@ import com.example.data.firebase.WorkspaceRepository
 import com.example.data.logic.GalleryLogic
 import com.example.data.logic.PinCrypto
 import com.example.data.model.AlbumSummary
+import com.example.data.model.AudioQueueState
 import com.example.data.model.ConnectedFolder
 import com.example.data.model.CustomAlbum
 import com.example.data.model.DateSection
 import com.example.data.model.DuplicateGroup
 import com.example.data.model.FamilyWorkspaceDoc
 import com.example.data.model.FolderDiagnostic
+import com.example.data.model.FolderRole
 import com.example.data.model.GalleryFilters
 import com.example.data.model.IndexProgress
 import com.example.data.model.LibraryScope
 import com.example.data.model.MediaFilter
 import com.example.data.model.MediaFlags
 import com.example.data.model.MediaItem
+import com.example.data.model.MediaKind
 import com.example.data.model.MemberSummary
+import com.example.data.model.MusicFolderOption
+import com.example.data.model.SetizenConfig
 import com.example.data.model.SharedFolderCandidate
 import com.example.data.model.SlideshowConfig
 import com.example.data.model.SortOrder
@@ -82,6 +88,7 @@ data class KinsfolkUiState(
     val mediaFlags: Map<String, MediaFlags> = emptyMap(),
 
     val mediaItems: List<MediaItem> = emptyList(),
+    val musicOnlyItems: List<MediaItem> = emptyList(),
     val isIndexing: Boolean = false,
     val hasSyncedOnce: Boolean = false,
     val indexProgress: IndexProgress? = null,
@@ -103,8 +110,17 @@ data class KinsfolkUiState(
     val showInfoPanel: Boolean = false,
 
     val showFolderManager: Boolean = false,
+    val folderManagerInitialRole: FolderRole = FolderRole.MEDIA,
     val showSetupGuide: Boolean = false,
     val showThemeDialog: Boolean = false,
+    val showSetizenStudio: Boolean = false,
+    val showSlideshowStudio: Boolean = false,
+    val showMusicPlayerSheet: Boolean = false,
+    val showSwitchArchiveDialog: Boolean = false,
+    val showJoinArchiveDialog: Boolean = false,
+    val showCreateArchiveDialog: Boolean = false,
+    val showDeleteArchiveConfirm: Boolean = false,
+    val showLeaveArchiveConfirm: Boolean = false,
     val showCreateAlbumDialog: Boolean = false,
     val showAddToAlbumSheet: Boolean = false,
     val showRenameAlbumDialog: CustomAlbum? = null,
@@ -118,6 +134,7 @@ data class KinsfolkUiState(
     val candidatesSharedTab: Boolean = true,
 
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val setizenConfig: SetizenConfig = SetizenConfig(),
     val slideshowConfig: SlideshowConfig = SlideshowConfig(),
     val recentlyViewedIds: List<String> = emptyList(),
 
@@ -128,6 +145,22 @@ data class KinsfolkUiState(
 ) {
     val itemById: Map<String, MediaItem>
         get() = mediaItems.associateBy { it.id }
+
+    val musicFolderOptions: List<MusicFolderOption>
+        get() {
+            val allAudio = (mediaItems.filter { it.kind == MediaKind.AUDIO } + musicOnlyItems).distinctBy { it.id }
+            val byRoot = allAudio.groupBy { it.rootFolderId }
+            return connectedFolders.mapNotNull { folder ->
+                val tracks = byRoot[folder.id].orEmpty().sortedBy { it.name.lowercase() }
+                if (tracks.isEmpty() && folder.folderRole != FolderRole.MUSIC) null
+                else MusicFolderOption(
+                    folderId = folder.id,
+                    label = folder.label,
+                    folderRole = folder.folderRole,
+                    tracks = tracks,
+                )
+            }
+        }
 
     val availableYears: List<String>
         get() = GalleryLogic.extractAvailableYears(mediaItems)
@@ -190,6 +223,7 @@ data class KinsfolkUiState(
 }
 
 class KinsfolkViewModel(
+    private val appContext: Context,
     private val workspaceRepo: WorkspaceRepository,
     private val driveClient: DriveClient,
     private val preferencesStore: PreferencesStore,
@@ -200,6 +234,9 @@ class KinsfolkViewModel(
 
     private val _uiState = MutableStateFlow(KinsfolkUiState())
     val uiState: StateFlow<KinsfolkUiState> = _uiState.asStateFlow()
+
+    val audioController = BackgroundAudioController(appContext.applicationContext, viewModelScope)
+    val audioState: StateFlow<AudioQueueState> = audioController.state
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -220,10 +257,20 @@ class KinsfolkViewModel(
         observeWorkspaceMembership()
     }
 
+    override fun onCleared() {
+        audioController.release()
+        super.onCleared()
+    }
+
     private fun observePreferences() {
         viewModelScope.launch {
             preferencesStore.themeMode.collect { mode ->
                 _uiState.update { it.copy(themeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            preferencesStore.setizenConfig.collect { cfg ->
+                _uiState.update { it.copy(setizenConfig = cfg) }
             }
         }
         viewModelScope.launch {
@@ -295,12 +342,14 @@ class KinsfolkViewModel(
         bucketJobs = emptyList()
         activeWorkspaceId = null
         lastSyncedFolderKey = ""
+        audioController.stop()
         _uiState.update {
             it.copy(
                 connectedFolders = emptyList(),
                 customAlbums = emptyList(),
                 mediaFlags = emptyMap(),
                 mediaItems = emptyList(),
+                musicOnlyItems = emptyList(),
                 isOrganizerUnlocked = false,
             )
         }
@@ -319,7 +368,7 @@ class KinsfolkViewModel(
                 .collect { folders ->
                     val deduped = GalleryLogic.dedupeConnectedFolders(folders)
                     _uiState.update { it.copy(connectedFolders = deduped) }
-                    val key = deduped.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}" }
+                    val key = deduped.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}:${it.folderRole.name}" }
                     if (deduped.isNotEmpty() && key != lastSyncedFolderKey) {
                         if (GoogleDriveAuthManager.getTokenOrNull() != null) {
                             syncDriveNow()
@@ -329,7 +378,7 @@ class KinsfolkViewModel(
                     } else if (deduped.isEmpty()) {
                         lastSyncedFolderKey = ""
                         _uiState.update {
-                            it.copy(mediaItems = emptyList(), folderDiagnostics = emptyList(), syncWarnings = emptyList())
+                            it.copy(mediaItems = emptyList(), musicOnlyItems = emptyList(), folderDiagnostics = emptyList(), syncWarnings = emptyList())
                         }
                     }
                 }
@@ -364,6 +413,10 @@ class KinsfolkViewModel(
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
 
+    fun showMessage(msg: String) {
+        emitMessage(msg)
+    }
+
     private fun emitMessage(msg: String) {
         _messages.tryEmit(msg)
     }
@@ -376,7 +429,12 @@ class KinsfolkViewModel(
             val result = workspaceRepo.createWorkspace(name, pin, userDisplayName)
             result.onSuccess {
                 _uiState.update {
-                    it.copy(workspaceBusy = false, isOrganizerUnlocked = true)
+                    it.copy(
+                        workspaceBusy = false,
+                        isOrganizerUnlocked = true,
+                        showCreateArchiveDialog = false,
+                        activeTab = NavTab.PHOTOS,
+                    )
                 }
                 resolveActiveWorkspace()
                 emitMessage("Family library created. Organizer mode unlocked.")
@@ -392,13 +450,99 @@ class KinsfolkViewModel(
             _uiState.update { it.copy(workspaceBusy = true, workspaceError = null) }
             val result = workspaceRepo.joinWorkspaceByInviteCode(inviteCode, userDisplayName)
             result.onSuccess {
-                _uiState.update { it.copy(workspaceBusy = false) }
+                _uiState.update {
+                    it.copy(
+                        workspaceBusy = false,
+                        showJoinArchiveDialog = false,
+                        activeTab = NavTab.PHOTOS,
+                    )
+                }
                 resolveActiveWorkspace()
-                emitMessage("Joined family library.")
+                emitMessage("Joined family archive.")
             }.onFailure { err ->
                 _uiState.update { it.copy(workspaceBusy = false, workspaceError = err.localizedMessage) }
                 resolveActiveWorkspace()
             }
+        }
+    }
+
+    fun switchToWorkspace(workspaceId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(workspaceBusy = true, workspaceError = null) }
+            workspaceRepo.saveActiveWorkspace(currentUserId, workspaceId, userDisplayName)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            workspaceBusy = false,
+                            showSwitchArchiveDialog = false,
+                            activeTab = NavTab.PHOTOS,
+                            selectedAlbum = null,
+                            libraryScope = LibraryScope.TIMELINE,
+                        )
+                    }
+                    resolveActiveWorkspace()
+                    emitMessage("Switched family archive.")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(workspaceBusy = false) }
+                    emitMessage(err.localizedMessage ?: "Could not switch archive.")
+                }
+        }
+    }
+
+    fun leaveActiveWorkspace() {
+        val ws = _uiState.value.activeWorkspace ?: return
+        val fallbackId = _uiState.value.workspaces.firstOrNull { it.docId != ws.docId }?.docId
+        viewModelScope.launch {
+            _uiState.update { it.copy(workspaceBusy = true, showLeaveArchiveConfirm = false) }
+            workspaceRepo.leaveWorkspace(ws.docId, fallbackId, userDisplayName)
+                .onSuccess {
+                    detachWorkspaceBuckets()
+                    _uiState.update {
+                        it.copy(
+                            workspaceBusy = false,
+                            activeTab = NavTab.PHOTOS,
+                            selectedAlbum = null,
+                            libraryScope = LibraryScope.TIMELINE,
+                        )
+                    }
+                    resolveActiveWorkspace()
+                    emitMessage("Left \"${ws.name}\".")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(workspaceBusy = false) }
+                    emitMessage(err.localizedMessage ?: "Could not leave archive.")
+                }
+        }
+    }
+
+    fun deleteActiveWorkspace() {
+        val ws = _uiState.value.activeWorkspace ?: return
+        if (ws.ownerUid != currentUserId) {
+            emitMessage("Only the archive creator can delete it.")
+            return
+        }
+        val fallbackId = _uiState.value.workspaces.firstOrNull { it.docId != ws.docId }?.docId
+        viewModelScope.launch {
+            _uiState.update { it.copy(workspaceBusy = true, showDeleteArchiveConfirm = false) }
+            workspaceRepo.deleteWorkspace(ws.docId, ws.inviteCode, fallbackId, userDisplayName)
+                .onSuccess {
+                    detachWorkspaceBuckets()
+                    _uiState.update {
+                        it.copy(
+                            workspaceBusy = false,
+                            activeTab = NavTab.PHOTOS,
+                            selectedAlbum = null,
+                            libraryScope = LibraryScope.TIMELINE,
+                        )
+                    }
+                    resolveActiveWorkspace()
+                    emitMessage("Deleted \"${ws.name}\" metadata (Google Drive files untouched).")
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(workspaceBusy = false) }
+                    emitMessage(err.localizedMessage ?: "Could not delete archive.")
+                }
         }
     }
 
@@ -465,10 +609,11 @@ class KinsfolkViewModel(
                         _uiState.update { it.copy(indexProgress = prog) }
                     }
                 )
-                lastSyncedFolderKey = folders.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}" }
+                lastSyncedFolderKey = folders.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}:${it.folderRole.name}" }
                 _uiState.update {
                     it.copy(
                         mediaItems = result.items,
+                        musicOnlyItems = result.musicOnlyItems,
                         folderDiagnostics = result.folderDiagnostics,
                         syncWarnings = result.warnings,
                         isIndexing = false,
@@ -806,6 +951,67 @@ class KinsfolkViewModel(
         viewModelScope.launch { preferencesStore.setSlideshowConfig(config) }
     }
 
+    fun openSlideshowStudio() {
+        _uiState.update { it.copy(showSlideshowStudio = true) }
+    }
+
+    fun closeSlideshowStudio() {
+        _uiState.update { it.copy(showSlideshowStudio = false) }
+    }
+
+    fun startSlideshowFromStudio(config: SlideshowConfig) {
+        updateSlideshowConfig(config)
+        _uiState.update { it.copy(showSlideshowStudio = false) }
+        if (config.musicEnabled) {
+            val options = _uiState.value.musicFolderOptions
+            val chosen = options.firstOrNull { it.folderId == config.musicFolderId }
+                ?: options.firstOrNull { it.tracks.isNotEmpty() }
+            if (chosen != null && chosen.tracks.isNotEmpty()) {
+                audioController.loadQueue(
+                    tracks = chosen.tracks,
+                    folderId = chosen.folderId,
+                    folderName = chosen.label,
+                    shuffle = config.musicShuffle,
+                    repeatMode = config.musicRepeatMode,
+                    volume = config.musicVolume,
+                    autoPlay = true,
+                )
+            } else {
+                emitMessage("No songs found in selected folder — slideshow started silently.")
+            }
+        }
+        val first = _uiState.value.visibleItems.firstOrNull { it.kind == MediaKind.PHOTO }
+            ?: _uiState.value.visibleItems.firstOrNull()
+        if (first != null) {
+            openViewer(first.id, startSlideshow = true)
+        }
+    }
+
+    fun setShowMusicPlayerSheet(show: Boolean) {
+        _uiState.update { it.copy(showMusicPlayerSheet = show) }
+    }
+
+    fun playMusicFromFolder(option: MusicFolderOption) {
+        if (option.tracks.isEmpty()) {
+            emitMessage("No audio files found inside \"${option.label}\".")
+            return
+        }
+        val cfg = _uiState.value.slideshowConfig
+        val updatedCfg = cfg.copy(musicFolderId = option.folderId, musicEnabled = true)
+        updateSlideshowConfig(updatedCfg)
+        withDriveToken {
+            audioController.loadQueue(
+                tracks = option.tracks,
+                folderId = option.folderId,
+                folderName = option.label,
+                shuffle = audioState.value.shuffle,
+                repeatMode = audioState.value.repeatMode,
+                volume = audioState.value.volume,
+                autoPlay = true,
+            )
+        }
+    }
+
     // --- Theme & Dialogs ---
 
     fun setThemeMode(mode: ThemeMode) {
@@ -813,12 +1019,41 @@ class KinsfolkViewModel(
         viewModelScope.launch { preferencesStore.setThemeMode(mode) }
     }
 
+    fun updateSetizenConfig(config: SetizenConfig) {
+        _uiState.update { it.copy(setizenConfig = config) }
+        viewModelScope.launch { preferencesStore.setSetizenConfig(config) }
+    }
+
     fun setShowThemeDialog(show: Boolean) {
         _uiState.update { it.copy(showThemeDialog = show) }
     }
 
-    fun setShowFolderManager(show: Boolean) {
-        _uiState.update { it.copy(showFolderManager = show) }
+    fun setShowSetizenStudio(show: Boolean) {
+        _uiState.update { it.copy(showSetizenStudio = show) }
+    }
+
+    fun setShowSwitchArchiveDialog(show: Boolean) {
+        _uiState.update { it.copy(showSwitchArchiveDialog = show) }
+    }
+
+    fun setShowJoinArchiveDialog(show: Boolean) {
+        _uiState.update { it.copy(showJoinArchiveDialog = show, workspaceError = if (!show) null else it.workspaceError) }
+    }
+
+    fun setShowCreateArchiveDialog(show: Boolean) {
+        _uiState.update { it.copy(showCreateArchiveDialog = show, workspaceError = if (!show) null else it.workspaceError) }
+    }
+
+    fun setShowDeleteArchiveConfirm(show: Boolean) {
+        _uiState.update { it.copy(showDeleteArchiveConfirm = show) }
+    }
+
+    fun setShowLeaveArchiveConfirm(show: Boolean) {
+        _uiState.update { it.copy(showLeaveArchiveConfirm = show) }
+    }
+
+    fun setShowFolderManager(show: Boolean, initialRole: FolderRole = FolderRole.MEDIA) {
+        _uiState.update { it.copy(showFolderManager = show, folderManagerInitialRole = initialRole) }
         if (show) loadFolderCandidates(_uiState.value.candidatesSharedTab)
     }
 
@@ -872,7 +1107,7 @@ class KinsfolkViewModel(
 
     // --- Organizer-Gated Folder Mutations ---
 
-    fun connectFolderFromInput(rawInput: String) {
+    fun connectFolderFromInput(rawInput: String, role: FolderRole = FolderRole.MEDIA) {
         val ref = GalleryLogic.parseDriveFolderRef(rawInput)
         if (ref == null) {
             emitMessage("Paste a valid Google Drive folder link or ID.")
@@ -893,9 +1128,15 @@ class KinsfolkViewModel(
                             label = meta.name.ifBlank { "Shared Folder" },
                             resourceKey = meta.resourceKey ?: ref.resourceKey,
                             addedBy = currentUserId,
+                            folderRole = role,
                         )
                         workspaceRepo.saveConnectedFolder(wsId, folder)
-                            .onSuccess { emitMessage("Connected \"${folder.label}\".") }
+                            .onSuccess {
+                                emitMessage(
+                                    if (role == FolderRole.MUSIC) "Added music folder \"${folder.label}\"."
+                                    else "Connected \"${folder.label}\"."
+                                )
+                            }
                             .onFailure { emitMessage(it.localizedMessage ?: "Could not save folder.") }
                     } catch (e: DriveAuthError) {
                         GoogleDriveAuthManager.clearInMemoryToken()
@@ -910,7 +1151,7 @@ class KinsfolkViewModel(
         }
     }
 
-    fun connectFolderCandidate(candidate: SharedFolderCandidate) {
+    fun connectFolderCandidate(candidate: SharedFolderCandidate, role: FolderRole = FolderRole.MEDIA) {
         requireOrganizer {
             val wsId = _uiState.value.activeWorkspace?.docId ?: return@requireOrganizer
             val folder = ConnectedFolder(
@@ -918,10 +1159,16 @@ class KinsfolkViewModel(
                 label = candidate.name,
                 resourceKey = candidate.resourceKey,
                 addedBy = currentUserId,
+                folderRole = role,
             )
             viewModelScope.launch {
                 workspaceRepo.saveConnectedFolder(wsId, folder)
-                    .onSuccess { emitMessage("Connected \"${folder.label}\".") }
+                    .onSuccess {
+                        emitMessage(
+                            if (role == FolderRole.MUSIC) "Added music folder \"${folder.label}\"."
+                            else "Connected \"${folder.label}\"."
+                        )
+                    }
                     .onFailure { emitMessage(it.localizedMessage ?: "Could not connect folder.") }
             }
         }

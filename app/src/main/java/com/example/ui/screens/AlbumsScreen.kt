@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoAlbum
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Slideshow
@@ -87,7 +88,9 @@ fun AlbumsScreen(
     albumGridCols: Int,
     photoGridCols: Int,
     inviteCode: String?,
+    isMusicPlaying: Boolean = false,
     onCreateAlbum: () -> Unit,
+    onOpenMusicPlayer: () -> Unit = {},
     onOpenCustomAlbum: (String) -> Unit,
     onOpenDriveAlbum: (id: String, name: String) -> Unit,
     onCloseAlbumDetail: () -> Unit,
@@ -124,6 +127,13 @@ fun AlbumsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${albumItems.size} items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onOpenMusicPlayer, modifier = Modifier.tvFocusRing().testTag("album_detail_music_btn")) {
+                    Icon(
+                        Icons.Rounded.MusicNote,
+                        contentDescription = "Background music",
+                        tint = if (isMusicPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
                 }
                 if (albumItems.isNotEmpty()) {
                     IconButton(onClick = onStartSlideshow, modifier = Modifier.tvFocusRing().testTag("album_slideshow_btn")) {
@@ -224,14 +234,30 @@ fun AlbumsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Albums", style = MaterialTheme.typography.headlineSmall)
-                    OutlinedButton(
-                        onClick = onCreateAlbum,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("create_album_button"),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("New album")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = onOpenMusicPlayer,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("albums_music_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = if (isMusicPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isMusicPlaying) "Playing" else "Music")
+                        }
+                        OutlinedButton(
+                            onClick = onCreateAlbum,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("create_album_button"),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("New album")
+                        }
                     }
                 }
 

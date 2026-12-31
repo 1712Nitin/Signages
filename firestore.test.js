@@ -243,3 +243,117 @@ test("Sync buckets ('folders', 'albums', 'flags') enforce workspace membership a
     })
   );
 });
+
+test("Owner can delete workspace, buckets, and invite; non-owner cannot delete", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ts = new Date(Date.now() - 5000);
+    const wsRef = db.collection("workspaces").doc(WORKSPACE_ID);
+    await wsRef.set(workspacePayload(ALICE_UID, [ALICE_UID, BOB_UID], ts));
+    await db.collection("invites").doc(INVITE_CODE).set({
+      workspaceId: WORKSPACE_ID,
+      workspaceName: "Sharma Family",
+      ownerUid: ALICE_UID,
+      createdAt: ts,
+    });
+    for (const bucket of ["folders", "albums", "flags"]) {
+      await wsRef.collection("data").doc(bucket).set({
+        entries: {},
+        updatedBy: ALICE_UID,
+        updatedAt: ts,
+      });
+    }
+  });
+
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Non-owner cannot delete buckets, invite, or workspace
+  await assertFails(bob.collection("workspaces").doc(WORKSPACE_ID).delete());
+  await assertFails(bob.collection("invites").doc(INVITE_CODE).delete());
+  await assertFails(bob.collection("workspaces").doc(WORKSPACE_ID).collection("data").doc("folders").delete());
+
+  // Owner deletes buckets + invite first, then workspace
+  const subBatch = alice.batch();
+  for (const bucket of ["folders", "albums", "flags"]) {
+    subBatch.delete(alice.collection("workspaces").doc(WORKSPACE_ID).collection("data").doc(bucket));
+  }
+  subBatch.delete(alice.collection("invites").doc(INVITE_CODE));
+  await assertSucceeds(subBatch.commit());
+  await assertSucceeds(alice.collection("workspaces").doc(WORKSPACE_ID).delete());
+});
+
+test("Non-owner member can leave workspace and clear activeWorkspaceId; owner cannot self-remove", async () => {
+  const testingRequire = createRequire(require.resolve("@firebase/rules-unit-testing"));
+  const firebase = testingRequire("firebase/compat/app");
+  testingRequire("firebase/compat/firestore");
+  const FieldValue = firebase.firestore.FieldValue;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ts = new Date(Date.now() - 5000);
+    await db.collection("workspaces").doc(WORKSPACE_ID).set(workspacePayload(ALICE_UID, [ALICE_UID, BOB_UID], ts));
+    await db.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      activeWorkspaceId: WORKSPACE_ID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Owner cannot remove self via leave action
+  await assertFails(
+    alice.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [BOB_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Member leaves cleanly
+  await assertSucceeds(
+    bob.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ALICE_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Clearing activeWorkspaceId via FieldValue.delete() succeeds
+  await assertSucceeds(
+    bob.collection("users").doc(BOB_UID).update({
+      activeWorkspaceId: FieldValue.delete(),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Folders bucket stores optional folderRole 'MUSIC' cleanly", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ts = new Date(Date.now() - 5000);
+    const wsRef = db.collection("workspaces").doc(WORKSPACE_ID);
+    await wsRef.set(workspacePayload(ALICE_UID, [ALICE_UID], ts));
+    await wsRef.collection("data").doc("folders").set({
+      entries: {},
+      updatedBy: ALICE_UID,
+      updatedAt: ts,
+    });
+  });
+
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertSucceeds(
+    alice.collection("workspaces").doc(WORKSPACE_ID).collection("data").doc("folders").update({
+      "entries.folder_music_1": {
+        label: "Family Classics",
+        addedAtMs: Date.now(),
+        addedBy: ALICE_UID,
+        folderRole: "MUSIC",
+      },
+      updatedBy: ALICE_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

@@ -119,6 +119,8 @@ fun VideoPlayerOverlay(
     onToggleInfo: () -> Unit,
     onCloseInfo: () -> Unit,
     onDownload: () -> Unit,
+    onVideoOpened: () -> Unit = {},
+    onVideoClosed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -162,6 +164,7 @@ fun VideoPlayerOverlay(
     }
 
     DisposableEffect(exoPlayer) {
+        onVideoOpened()
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -181,6 +184,7 @@ fun VideoPlayerOverlay(
         onDispose {
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+            onVideoClosed()
             if (isFullscreenLandscape) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
