@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -122,10 +124,25 @@ fun AdaptiveAppShell(
     val isTv = remember(context) { context.isTelevisionDevice() }
     val isSetizen = LocalIsSetizen.current
     val audioState by viewModel.audioState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val updateAvailableTag = remember(state.updateSettings.latestKnownTag) {
+        state.updateSettings.latestKnownTag?.takeIf { tag ->
+            com.example.data.update.AppUpdateManager.compareVersions(
+                tag.removePrefix("v").removePrefix("V"),
+                com.example.BuildConfig.VERSION_NAME,
+            ) > 0
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(state.activeTab) {
+        if (state.activeTab == NavTab.LIBRARY) {
+            viewModel.refreshTempCacheSize()
         }
     }
 
@@ -139,12 +156,16 @@ fun AdaptiveAppShell(
     ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp || isTv
-        val photoCols = when {
+        val autoPhotoCols = when {
             maxWidth >= 1100.dp -> 6
             maxWidth >= 840.dp -> 5
             maxWidth >= 600.dp -> 4
             else -> 3
         }
+        val photoCols = if (state.gridColumnOverride > 0) {
+            if (isWide) state.gridColumnOverride.coerceIn(3, 10)
+            else state.gridColumnOverride.coerceIn(2, 8)
+        } else autoPhotoCols
         val albumCols = when {
             maxWidth >= 1100.dp -> 5
             maxWidth >= 840.dp -> 4
@@ -154,6 +175,15 @@ fun AdaptiveAppShell(
         val overscanPad = if (isTv) PaddingValues(horizontal = 24.dp, vertical = 18.dp) else PaddingValues(0.dp)
 
         val activeViewerItem = state.activeViewerItemId?.let { state.itemById[it] }
+
+        // Coordinate background music seamlessly across PHOTO ↔ VIDEO and back-to-back VIDEO ↔ VIDEO transitions
+        LaunchedEffect(activeViewerItem?.kind) {
+            if (activeViewerItem?.kind == MediaKind.VIDEO) {
+                viewModel.audioController.pauseForVideo()
+            } else {
+                viewModel.audioController.resumeAfterVideo()
+            }
+        }
 
         val topBarContent: @Composable () -> Unit = {
             if (state.isSelectionMode) {
@@ -220,7 +250,7 @@ fun AdaptiveAppShell(
                     title = {
                         Column {
                             Text(
-                                text = state.activeWorkspace?.name ?: "Kinsfolk",
+                                text = state.activeWorkspace?.name ?: "Signage",
                                 style = MaterialTheme.typography.titleLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -245,7 +275,7 @@ fun AdaptiveAppShell(
                             )
                         }
                         IconButton(
-                            onClick = { viewModel.syncDriveNow() },
+                            onClick = { viewModel.syncDriveNow(forceRefresh = true) },
                             modifier = Modifier.tvFocusRing().testTag("top_sync_button"),
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Rescan Google Drive")
@@ -300,6 +330,7 @@ fun AdaptiveAppShell(
                         onStartSlideshow = { viewModel.openSlideshowStudio() },
                         onOpenSetupGuide = { viewModel.setShowSetupGuide(true) },
                         onEnterSelectionMode = { viewModel.enterSelectionMode() },
+                        onStartMemoriesSlideshow = { viewModel.startMemoriesSlideshow(it) },
                         modifier = Modifier.weight(1f),
                     )
                     NavTab.ALBUMS -> AlbumsScreen(
@@ -360,7 +391,7 @@ fun AdaptiveAppShell(
                     )
                     NavTab.LIBRARY -> LibraryScreen(
                         scope = state.libraryScope,
-                        workspaceName = state.activeWorkspace?.name ?: "Kinsfolk",
+                        workspaceName = state.activeWorkspace?.name ?: "Signage",
                         inviteCode = state.activeWorkspace?.inviteCode,
                         isWorkspaceOwner = state.activeWorkspace?.ownerUid == viewModel.currentUserId,
                         memberCount = state.activeWorkspace?.memberUids?.size ?: 1,
@@ -380,6 +411,10 @@ fun AdaptiveAppShell(
                         isSelectionMode = state.isSelectionMode,
                         themeMode = state.themeMode,
                         columnCount = photoCols,
+                        gridColumnOverride = state.gridColumnOverride,
+                        autoColumnCount = autoPhotoCols,
+                        isWideScreen = isWide,
+                        tempCacheSizeBytes = state.tempCacheSizeBytes,
                         onOpenScope = { viewModel.openLibraryScope(it) },
                         onCloseScope = { viewModel.closeLibraryScope() },
                         onClearTrash = { viewModel.clearTrash() },
@@ -401,8 +436,13 @@ fun AdaptiveAppShell(
                         onToggleOrganizerLock = { viewModel.requestUnlockOrLock() },
                         onOpenThemeDialog = { viewModel.setShowThemeDialog(true) },
                         onOpenSetizenStudio = { viewModel.setShowSetizenStudio(true) },
+                        onOpenAppUpdates = { viewModel.setShowAppUpdateDialog(true) },
                         onOpenSetupGuide = { viewModel.setShowSetupGuide(true) },
+                        onGridColumnOverrideChange = { viewModel.setGridColumnOverride(it) },
+                        onClearTempCache = { viewModel.clearTempCache() },
                         onSignOut = onSignOut,
+                        currentVersionName = com.example.BuildConfig.VERSION_NAME,
+                        updateAvailableTag = updateAvailableTag,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -441,7 +481,11 @@ fun AdaptiveAppShell(
                         NavigationRailItem(
                             selected = state.activeTab == tab,
                             onClick = { viewModel.selectTab(tab) },
-                            icon = { Icon(tabIcon(tab), contentDescription = tab.label) },
+                            icon = {
+                                BadgedBox(badge = { if (tab == NavTab.LIBRARY && updateAvailableTag != null) Badge() }) {
+                                    Icon(tabIcon(tab), contentDescription = tab.label)
+                                }
+                            },
                             label = { Text(tab.label) },
                             modifier = Modifier.tvFocusRing(RoundedCornerShape(14.dp)).testTag("nav_${tab.name.lowercase()}"),
                         )
@@ -475,7 +519,11 @@ fun AdaptiveAppShell(
                             NavigationBarItem(
                                 selected = state.activeTab == tab,
                                 onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(tabIcon(tab), contentDescription = tab.label) },
+                                icon = {
+                                    BadgedBox(badge = { if (tab == NavTab.LIBRARY && updateAvailableTag != null) Badge() }) {
+                                        Icon(tabIcon(tab), contentDescription = tab.label)
+                                    }
+                                },
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
                             )
@@ -494,8 +542,12 @@ fun AdaptiveAppShell(
         // --- Fullscreen Media Viewers Overlay ---
         if (activeViewerItem != null) {
             val viewerList = remember(state.visibleItems, activeViewerItem.id) {
-                val base = state.visibleItems.ifEmpty { listOf(activeViewerItem) }
+                val playable = state.visibleItems.filter { it.kind == MediaKind.PHOTO || it.kind == MediaKind.VIDEO }
+                val base = playable.ifEmpty { state.visibleItems }.ifEmpty { listOf(activeViewerItem) }
                 if (base.any { it.id == activeViewerItem.id }) base else listOf(activeViewerItem) + base
+            }
+            val viewerIndex = remember(viewerList, activeViewerItem.id) {
+                viewerList.indexOfFirst { it.id == activeViewerItem.id }.coerceAtLeast(0)
             }
             val flags = state.mediaFlags[activeViewerItem.id]
             when (activeViewerItem.kind) {
@@ -507,8 +559,11 @@ fun AdaptiveAppShell(
                     onToggleInfo = { viewModel.toggleInfoPanel() },
                     onCloseInfo = { viewModel.setInfoPanelVisible(false) },
                     onDownload = { viewModel.downloadItems(context, listOf(activeViewerItem)) },
-                    onVideoOpened = { viewModel.audioController.pauseForVideo() },
-                    onVideoClosed = { viewModel.audioController.resumeAfterVideo() },
+                    inSlideshow = state.isSlideshowActive,
+                    itemPositionLabel = if (viewerList.size > 1) "${viewerIndex + 1}/${viewerList.size}" else null,
+                    onSlideshowNext = { viewModel.advanceSlideshow(1) },
+                    onSlideshowPrev = { viewModel.advanceSlideshow(-1) },
+                    onExitSlideshow = { viewModel.setSlideshowActive(false) },
                 )
                 MediaKind.PHOTO -> PhotoViewerOverlay(
                     items = viewerList,
@@ -516,7 +571,7 @@ fun AdaptiveAppShell(
                     flags = flags,
                     isWideScreen = isWide,
                     showInfoPanel = state.showInfoPanel,
-                    startInSlideshow = state.startSlideshowOnOpen,
+                    startInSlideshow = state.isSlideshowActive,
                     slideshowConfig = state.slideshowConfig,
                     audioState = audioState,
                     onUpdateSlideshowConfig = { viewModel.updateSlideshowConfig(it) },
@@ -539,6 +594,9 @@ fun AdaptiveAppShell(
                         viewModel.setShowAddToAlbumSheet(true)
                     },
                     onDownload = { viewModel.downloadItems(context, listOf(activeViewerItem)) },
+                    onAddReaction = { emoji -> viewModel.addReaction(activeViewerItem.id, emoji) },
+                    onSaveNote = { note -> viewModel.saveMemoryNote(activeViewerItem.id, note) },
+                    onSlideshowActiveChanged = { active -> viewModel.setSlideshowActive(active) },
                 )
                 else -> FilePreviewOverlay(
                     item = activeViewerItem,
@@ -580,13 +638,13 @@ fun AdaptiveAppShell(
                 isLoadingCandidates = state.isLoadingCandidates,
                 candidateError = state.candidateError,
                 inviteCode = state.activeWorkspace?.inviteCode,
-                workspaceName = state.activeWorkspace?.name ?: "Kinsfolk",
+                workspaceName = state.activeWorkspace?.name ?: "Signage",
                 initialFolderRole = state.folderManagerInitialRole,
                 onConnectInput = { input, role -> viewModel.connectFolderFromInput(input, role) },
                 onConnectCandidate = { cand, role -> viewModel.connectFolderCandidate(cand, role) },
                 onDisconnectFolder = { viewModel.disconnectFolder(it) },
                 onSwitchCandidateTab = { viewModel.loadFolderCandidates(it) },
-                onRefreshSync = { viewModel.syncDriveNow() },
+                onRefreshSync = { viewModel.syncDriveNow(forceRefresh = true) },
                 onNotify = { viewModel.showMessage(it) },
                 onDismiss = { viewModel.setShowFolderManager(false) },
             )
@@ -618,6 +676,22 @@ fun AdaptiveAppShell(
                 onApplySetizenTheme = { viewModel.setThemeMode(ThemeMode.SETIZEN) },
                 onNotify = { viewModel.showMessage(it) },
                 onDismiss = { viewModel.setShowSetizenStudio(false) },
+            )
+        }
+
+        if (state.showAppUpdateDialog) {
+            AppUpdateDialog(
+                currentVersion = viewModel.updateManager.currentVersionName,
+                factoryRepoSlug = viewModel.updateManager.factoryRepoSlug,
+                settings = state.updateSettings,
+                updateState = updateState,
+                onUpdateSettings = { viewModel.updateAppUpdateSettings(it) },
+                onCheckNow = { viewModel.checkForAppUpdatesNow() },
+                onStartDownload = { viewModel.startAppUpdateDownload(it) },
+                onCancelDownload = { viewModel.cancelAppUpdateDownload(it) },
+                onOpenInstallPermission = { viewModel.updateManager.openInstallPermissionSettings() },
+                onInstallReady = { viewModel.updateManager.recheckInstallPermissionAndInstall() },
+                onDismiss = { viewModel.setShowAppUpdateDialog(false) },
             )
         }
 
@@ -754,7 +828,7 @@ fun AdaptiveAppShell(
         state.showDeleteAlbumDialog?.let { album ->
             ConfirmActionDialog(
                 title = "Delete \"${album.name}\"?",
-                body = "This removes the album metadata from Kinsfolk only. Photos and videos stay safe in Google Drive.",
+                body = "This removes the album metadata from Signage only. Photos and videos stay safe in Google Drive.",
                 confirmLabel = "Delete",
                 destructive = true,
                 onConfirm = { viewModel.deleteCustomAlbum(album) },
@@ -786,7 +860,7 @@ fun AdaptiveAppShell(
 
         if (state.showInviteDialog) {
             val code = state.activeWorkspace?.inviteCode.orEmpty()
-            val wsName = state.activeWorkspace?.name ?: "Kinsfolk"
+            val wsName = state.activeWorkspace?.name ?: "Signage"
             AlertDialog(
                 onDismissRequest = { viewModel.setShowInviteDialog(false) },
                 title = { Text("Invite Family Members") },
@@ -821,8 +895,8 @@ fun AdaptiveAppShell(
                     TextButton(
                         onClick = {
                             context.sharePlainText(
-                                "Join $wsName on Kinsfolk",
-                                "Join our family gallery \"$wsName\" in Kinsfolk using invite code: $code"
+                                "Join $wsName on Signage",
+                                "Join our family gallery \"$wsName\" in Signage using invite code: $code"
                             )
                         },
                         modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("invite_dialog_share"),

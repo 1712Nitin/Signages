@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
@@ -60,6 +63,9 @@ import com.example.data.model.MediaItem
 import com.example.data.model.MediaKind
 import com.example.ui.components.DriveMediaImage
 import com.example.ui.components.tvFocusRing
+import com.example.ui.theme.LocalIsSetizen
+import com.example.ui.theme.setizenGlass
+import java.util.Calendar
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -83,6 +89,7 @@ fun PhotosTimelineScreen(
     onStartSlideshow: () -> Unit,
     onOpenSetupGuide: () -> Unit,
     onEnterSelectionMode: (() -> Unit)? = null,
+    onStartMemoriesSlideshow: ((List<MediaItem>) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (needsDriveAuth) {
@@ -200,6 +207,21 @@ fun PhotosTimelineScreen(
             return
         }
 
+        val todayCal = androidx.compose.runtime.remember { Calendar.getInstance() }
+        val curYear = todayCal.get(Calendar.YEAR)
+        val curMonth = todayCal.get(Calendar.MONTH)
+        val curDay = todayCal.get(Calendar.DAY_OF_MONTH)
+        val onThisDay = androidx.compose.runtime.remember(visibleItems, curYear, curMonth, curDay) {
+            val cal = Calendar.getInstance()
+            visibleItems.filter { item ->
+                if (item.capturedAtMs <= 0L) return@filter false
+                cal.timeInMillis = item.capturedAtMs
+                cal.get(Calendar.MONTH) == curMonth &&
+                    cal.get(Calendar.DAY_OF_MONTH) == curDay &&
+                    cal.get(Calendar.YEAR) < curYear
+            }.take(16)
+        }
+
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount.coerceIn(2, 6)),
             contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 96.dp),
@@ -251,6 +273,94 @@ fun PhotosTimelineScreen(
                 }
             }
 
+            // "On This Day" memories carousel (prior years captured on today's month & day)
+            if (!isSelectionMode && onThisDay.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "on_this_day_carousel", contentType = "memories") {
+                        val isSetizen = LocalIsSetizen.current
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isSetizen) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .setizenGlass(shape = RoundedCornerShape(20.dp), tintAlpha = 0.48f),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(
+                                            Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text("On This Day", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            if (onThisDay.size == 1) "1 memory" else "${onThisDay.size} memories",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (onStartMemoriesSlideshow != null) {
+                                        TextButton(
+                                            onClick = { onStartMemoriesSlideshow(onThisDay) },
+                                            modifier = Modifier.tvFocusRing().testTag("on_this_day_play_btn"),
+                                        ) {
+                                            Text("Play")
+                                        }
+                                    }
+                                }
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    lazyRowItems(onThisDay, key = { "otd_${it.id}" }) { mem ->
+                                        val yr = Calendar.getInstance().apply { timeInMillis = mem.capturedAtMs }.get(Calendar.YEAR)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 104.dp, height = 112.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .tvFocusRing(RoundedCornerShape(14.dp), focusedScale = 1.04f)
+                                                .combinedClickable(
+                                                    onClick = { onItemClick(mem) },
+                                                    onLongClick = { onItemLongClick(mem) },
+                                                )
+                                                .testTag("memory_card_${mem.id}"),
+                                        ) {
+                                            DriveMediaImage(
+                                                item = mem,
+                                                sizePx = 320,
+                                                contentScale = ContentScale.Crop,
+                                                contentDescription = mem.name,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .align(Alignment.BottomCenter)
+                                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${curYear - yr} yr ago",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+
             if (isIndexing && visibleItems.isEmpty()) {
                 items(columnCount * 4) {
                     Box(
@@ -265,6 +375,7 @@ fun PhotosTimelineScreen(
                 item(
                     span = { GridItemSpan(maxLineSpan) },
                     key = "hdr_${section.key}",
+                    contentType = "header",
                 ) {
                     Text(
                         text = section.title,
@@ -278,6 +389,7 @@ fun PhotosTimelineScreen(
                 items(
                     items = section.items,
                     key = { it.id },
+                    contentType = { "media_tile" },
                 ) { item ->
                     MediaGridTile(
                         item = item,

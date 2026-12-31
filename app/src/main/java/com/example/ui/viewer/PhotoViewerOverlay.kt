@@ -1,7 +1,9 @@
 package com.example.ui.viewer
 
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -58,14 +60,20 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,9 +99,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.auth.findActivity
 import com.example.data.logic.GalleryLogic
 import com.example.data.model.AudioQueueState
 import com.example.data.model.MediaFlags
@@ -142,7 +153,13 @@ fun PhotoViewerOverlay(
     onMoveToTrash: () -> Unit,
     onAddToAlbum: () -> Unit,
     onDownload: () -> Unit,
+    onAddReaction: (String) -> Unit = {},
+    onSaveNote: (String) -> Unit = {},
+    onSlideshowActiveChanged: (Boolean) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     val currentIndex = remember(items, activeItem.id) {
         items.indexOfFirst { it.id == activeItem.id }.coerceAtLeast(0)
@@ -151,6 +168,22 @@ fun PhotoViewerOverlay(
     var controlsVisible by remember { mutableStateOf(!startInSlideshow) }
     var isSlideshowActive by remember { mutableStateOf(startInSlideshow) }
     var showSlideshowOptions by remember { mutableStateOf(false) }
+
+    // Keep screen awake during active slideshow
+    DisposableEffect(isSlideshowActive, activity, view) {
+        if (isSlideshowActive) {
+            view.keepScreenOn = true
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            view.keepScreenOn = false
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    LaunchedEffect(isSlideshowActive) {
+        onSlideshowActiveChanged(isSlideshowActive)
+    }
     var stageFocused by remember { mutableStateOf(false) }
     var isTransitionFading by remember { mutableStateOf(false) }
     val stageFocusRequester = remember { FocusRequester() }
@@ -169,6 +202,25 @@ fun PhotoViewerOverlay(
     var scale by remember(activeItem.id) { mutableFloatStateOf(1f) }
     var offset by remember(activeItem.id) { mutableStateOf(Offset.Zero) }
     var shuffleHistory by remember { mutableIntStateOf(0) }
+    var showNoteDialog by remember { mutableStateOf(false) }
+    var kenBurnsStarted by remember(activeItem.id, isSlideshowActive, slideshowConfig.kenBurnsEnabled) { mutableStateOf(false) }
+    LaunchedEffect(activeItem.id, isSlideshowActive, slideshowConfig.kenBurnsEnabled) {
+        if (isSlideshowActive && slideshowConfig.kenBurnsEnabled) {
+            delay(40L)
+            kenBurnsStarted = true
+        }
+    }
+    val kenBurnsScale by animateFloatAsState(
+        targetValue = if (isSlideshowActive && slideshowConfig.kenBurnsEnabled && kenBurnsStarted) 1.09f else 1f,
+        animationSpec = tween(durationMillis = (slideshowConfig.intervalSeconds * 1000).coerceAtLeast(1500), easing = LinearEasing),
+        label = "ken_burns_scale",
+    )
+    val kenBurnsPanSign = remember(activeItem.id) { if (activeItem.id.hashCode() % 2 == 0) 1f else -1f }
+    val kenBurnsTx by animateFloatAsState(
+        targetValue = if (isSlideshowActive && slideshowConfig.kenBurnsEnabled && kenBurnsStarted) 18f * kenBurnsPanSign else 0f,
+        animationSpec = tween(durationMillis = (slideshowConfig.intervalSeconds * 1000).coerceAtLeast(1500), easing = LinearEasing),
+        label = "ken_burns_tx",
+    )
 
     val transitionToItem: (String) -> Unit = { targetId ->
         if (fadeHalfMs > 0 && isSlideshowActive) {
@@ -218,9 +270,9 @@ fun PhotoViewerOverlay(
         offset = Offset.Zero
     }
 
-    // Slideshow auto-advance loop
+    // Slideshow auto-advance loop (videos advance when ExoPlayer finishes in VideoPlayerOverlay)
     LaunchedEffect(isSlideshowActive, slideshowConfig.intervalSeconds, slideshowConfig.shuffle, slideshowConfig.repeat, activeItem.id, items.size) {
-        if (isSlideshowActive && items.size > 1) {
+        if (isSlideshowActive && activeItem.kind == MediaKind.PHOTO && items.size > 1) {
             delay(slideshowConfig.intervalSeconds * 1000L)
             if (isSlideshowActive) {
                 navigateNext()
@@ -343,10 +395,12 @@ fun PhotoViewerOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = scale * (if (flipH) -1f else 1f)
-                        scaleY = scale * (if (flipV) -1f else 1f)
+                        val kbS = if (scale <= 1.01f) kenBurnsScale else 1f
+                        val kbX = if (scale <= 1.01f) kenBurnsTx else 0f
+                        scaleX = scale * kbS * (if (flipH) -1f else 1f)
+                        scaleY = scale * kbS * (if (flipV) -1f else 1f)
                         rotationZ = rotationDeg
-                        translationX = offset.x
+                        translationX = offset.x + kbX
                         translationY = offset.y
                     },
             )
@@ -358,6 +412,36 @@ fun PhotoViewerOverlay(
                         .alpha(fadeOverlayAlpha)
                         .background(fadeColor),
                 )
+            }
+        }
+
+        // Minimal slideshow caption pill when controls hidden
+        AnimatedVisibility(
+            visible = isSlideshowActive && !controlsVisible && slideshowConfig.showCaptions,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 24.dp, bottom = 28.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.5f),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(
+                        text = GalleryLogic.formatMediaDate(activeItem.capturedAtMs),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = flags?.note?.takeIf { it.isNotBlank() } ?: "${activeItem.albumName} · ${activeItem.memberName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -668,6 +752,7 @@ fun PhotoViewerOverlay(
                             resetTransform()
                         }
                     }
+                    ViewerActionButton(Icons.Rounded.EditNote, "Note", "viewer_note", onClick = { showNoteDialog = true })
                     ViewerActionButton(Icons.Rounded.PlaylistAdd, "Album", "viewer_add_album", onClick = onAddToAlbum)
                     ViewerActionButton(Icons.Rounded.Download, "Save", "viewer_download", onClick = onDownload)
                     ViewerActionButton(
@@ -678,7 +763,66 @@ fun PhotoViewerOverlay(
                     )
                     ViewerActionButton(Icons.Rounded.DeleteOutline, "Trash", "viewer_trash", onClick = onMoveToTrash)
                 }
+                // Compact family reaction bar inside viewer controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("❤️", "😂", "😍", "🎉", "🙏").forEach { emoji ->
+                        val count = flags?.reactions?.get(emoji) ?: 0
+                        Surface(
+                            onClick = { onAddReaction(emoji) },
+                            shape = RoundedCornerShape(50),
+                            color = if (count > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("react_$emoji"),
+                        ) {
+                            Text(
+                                text = if (count > 0) "$emoji $count" else emoji,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        if (showNoteDialog) {
+            var draftNote by remember(activeItem.id, flags?.note) { mutableStateOf(flags?.note.orEmpty()) }
+            AlertDialog(
+                onDismissRequest = { showNoteDialog = false },
+                title = { Text("Memory Note") },
+                text = {
+                    OutlinedTextField(
+                        value = draftNote,
+                        onValueChange = { if (it.length <= 240) draftNote = it },
+                        label = { Text("Short family caption (optional)") },
+                        placeholder = { Text("e.g. Grandma's 70th dinner!") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("viewer_note_input"),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onSaveNote(draftNote.trim())
+                            showNoteDialog = false
+                        },
+                        modifier = Modifier.tvFocusRing().testTag("viewer_note_save_btn"),
+                    ) {
+                        Text("Save Note")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showNoteDialog = false }, modifier = Modifier.tvFocusRing()) {
+                        Text("Cancel")
+                    }
+                },
+            )
         }
 
         // Info Panel Overlay
@@ -687,6 +831,7 @@ fun PhotoViewerOverlay(
                 item = activeItem,
                 isWideScreen = isWideScreen,
                 onClose = onCloseInfo,
+                flags = flags,
             )
         }
     }

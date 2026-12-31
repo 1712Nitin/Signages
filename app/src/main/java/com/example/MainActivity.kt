@@ -175,6 +175,9 @@ private fun KinsfolkRoot(
                         currentUserId = user.uid,
                         userEmail = user.email.orEmpty(),
                         userDisplayName = user.displayName ?: user.email?.substringBefore('@') ?: "Family Member",
+                        driveIndexCache = app.driveIndexCache,
+                        onReadCacheBytes = { app.getTempCacheSizeBytes() },
+                        onClearCaches = { app.clearTempCaches() },
                     )
                 }
             },
@@ -216,6 +219,7 @@ private fun KinsfolkRoot(
         }
 
         val doSignOut: () -> Unit = {
+            scope.launch { app.clearTempCaches() }
             GoogleDriveAuthManager.signOut(
                 credentialManager = credentialManager,
                 scope = scope,

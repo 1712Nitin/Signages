@@ -207,7 +207,7 @@ fun FolderManagerDialog(
                                     }
                                     IconButton(
                                         onClick = {
-                                            context.copyToClipboard("Kinsfolk invite code", inviteCode)
+                                            context.copyToClipboard("Signage invite code", inviteCode)
                                             onNotify("Copied invite code $inviteCode")
                                         },
                                         modifier = Modifier.tvFocusRing().testTag("copy_invite_code_btn"),
@@ -217,8 +217,8 @@ fun FolderManagerDialog(
                                     IconButton(
                                         onClick = {
                                             context.sharePlainText(
-                                                "Join $workspaceName on Kinsfolk",
-                                                "Join our family gallery \"$workspaceName\" in Kinsfolk using invite code: $inviteCode"
+                                                "Join $workspaceName on Signage",
+                                                "Join our family gallery \"$workspaceName\" in Signage using invite code: $inviteCode"
                                             )
                                         },
                                         modifier = Modifier.tvFocusRing().testTag("share_invite_code_btn"),

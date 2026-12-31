@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Kinsfolk"
+rootProject.name = "Signage"
 include(":app")

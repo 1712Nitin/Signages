@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.logic.GalleryLogic
+import com.example.data.model.MediaFlags
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaKind
 import java.util.Locale
@@ -54,6 +55,7 @@ import java.util.Locale
 fun InfoPanelContent(
     item: MediaItem,
     onClose: () -> Unit,
+    flags: MediaFlags? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -97,6 +99,48 @@ fun InfoPanelContent(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(14.dp))
+
+            if (flags != null && (flags.reactions.values.any { it > 0 } || !flags.note.isNullOrBlank())) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (!flags.note.isNullOrBlank()) {
+                            Text(
+                                text = "“${flags.note}”",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            if (!flags.noteAuthor.isNullOrBlank()) {
+                                Text(
+                                    text = "— ${flags.noteAuthor}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                        val activeReactions = flags.reactions.filterValues { it > 0 }
+                        if (activeReactions.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                activeReactions.forEach { (emoji, count) ->
+                                    Text(
+                                        text = "$emoji $count",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             InfoRow(
                 icon = Icons.Rounded.Description,
@@ -256,6 +300,7 @@ fun InfoPanelOverlayHost(
     item: MediaItem,
     isWideScreen: Boolean,
     onClose: () -> Unit,
+    flags: MediaFlags? = null,
 ) {
     if (isWideScreen) {
         Row(
@@ -273,6 +318,7 @@ fun InfoPanelOverlayHost(
             InfoPanelContent(
                 item = item,
                 onClose = onClose,
+                flags = flags,
                 modifier = Modifier
                     .width(360.dp)
                     .fillMaxHeight(),
@@ -294,6 +340,7 @@ fun InfoPanelOverlayHost(
             InfoPanelContent(
                 item = item,
                 onClose = onClose,
+                flags = flags,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(0.65f),

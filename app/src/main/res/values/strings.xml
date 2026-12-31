@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Kinsfolk</string>
+    <string name="app_name">Signage</string>
     <string name="tagline">Your family\'s shared Google Drive photos, videos, and memories in one place.</string>
     <string name="sign_in_with_google">Sign in with Google</string>
     <string name="setup_guide">Setup guide</string>

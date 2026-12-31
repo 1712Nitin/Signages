@@ -7,6 +7,7 @@ import com.example.data.audio.BackgroundAudioController
 import com.example.data.auth.GoogleDriveAuthManager
 import com.example.data.drive.DriveAuthError
 import com.example.data.drive.DriveClient
+import com.example.data.drive.DriveIndexCache
 import com.example.data.firebase.WorkspaceRepository
 import com.example.data.logic.GalleryLogic
 import com.example.data.logic.PinCrypto
@@ -34,6 +35,10 @@ import com.example.data.model.SlideshowConfig
 import com.example.data.model.SortOrder
 import com.example.data.model.UserProfileDoc
 import com.example.data.prefs.PreferencesStore
+import com.example.data.update.AppUpdateManager
+import com.example.data.update.AppUpdateState
+import com.example.data.update.ReleaseInfo
+import com.example.data.update.UpdateSettings
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -107,6 +112,7 @@ data class KinsfolkUiState(
 
     val activeViewerItemId: String? = null,
     val startSlideshowOnOpen: Boolean = false,
+    val isSlideshowActive: Boolean = false,
     val showInfoPanel: Boolean = false,
 
     val showFolderManager: Boolean = false,
@@ -114,6 +120,7 @@ data class KinsfolkUiState(
     val showSetupGuide: Boolean = false,
     val showThemeDialog: Boolean = false,
     val showSetizenStudio: Boolean = false,
+    val showAppUpdateDialog: Boolean = false,
     val showSlideshowStudio: Boolean = false,
     val showMusicPlayerSheet: Boolean = false,
     val showSwitchArchiveDialog: Boolean = false,
@@ -136,7 +143,10 @@ data class KinsfolkUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val setizenConfig: SetizenConfig = SetizenConfig(),
     val slideshowConfig: SlideshowConfig = SlideshowConfig(),
+    val updateSettings: UpdateSettings = UpdateSettings(),
     val recentlyViewedIds: List<String> = emptyList(),
+    val gridColumnOverride: Int = 0,
+    val tempCacheSizeBytes: Long = 0L,
 
     val isOrganizerUnlocked: Boolean = false,
     val pinDialog: PinDialogState? = null,
@@ -230,6 +240,9 @@ class KinsfolkViewModel(
     val currentUserId: String,
     val userEmail: String,
     val userDisplayName: String,
+    private val driveIndexCache: DriveIndexCache = DriveIndexCache(appContext),
+    private val onReadCacheBytes: suspend () -> Long = { driveIndexCache.sizeBytes() },
+    private val onClearCaches: suspend () -> Unit = { driveIndexCache.clear() },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(KinsfolkUiState())
@@ -237,6 +250,9 @@ class KinsfolkViewModel(
 
     val audioController = BackgroundAudioController(appContext.applicationContext, viewModelScope)
     val audioState: StateFlow<AudioQueueState> = audioController.state
+
+    val updateManager = AppUpdateManager(appContext.applicationContext)
+    val updateState: StateFlow<AppUpdateState> = updateManager.state
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -255,6 +271,7 @@ class KinsfolkViewModel(
     init {
         observePreferences()
         observeWorkspaceMembership()
+        refreshTempCacheSize()
     }
 
     override fun onCleared() {
@@ -286,6 +303,29 @@ class KinsfolkViewModel(
         viewModelScope.launch {
             preferencesStore.recentlyViewedIds.collect { ids ->
                 _uiState.update { it.copy(recentlyViewedIds = ids) }
+            }
+        }
+        viewModelScope.launch {
+            preferencesStore.gridColumnOverride.collect { cols ->
+                _uiState.update { it.copy(gridColumnOverride = cols) }
+            }
+        }
+        var didAutoCheck = false
+        viewModelScope.launch {
+            preferencesStore.updateSettings.collect { settings ->
+                _uiState.update { it.copy(updateSettings = settings) }
+                if (!didAutoCheck && settings.autoCheckUpdates) {
+                    didAutoCheck = true
+                    val dayMs = 24L * 60L * 60L * 1000L
+                    if (System.currentTimeMillis() - settings.lastCheckedAtMs > dayMs) {
+                        val rel = updateManager.checkForUpdates(settings.activeRepoSlug, quiet = true)
+                        val updated = settings.copy(
+                            lastCheckedAtMs = System.currentTimeMillis(),
+                            latestKnownTag = rel?.tagName,
+                        )
+                        preferencesStore.setUpdateSettings(updated)
+                    }
+                }
             }
         }
     }
@@ -370,13 +410,31 @@ class KinsfolkViewModel(
                     _uiState.update { it.copy(connectedFolders = deduped) }
                     val key = deduped.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}:${it.folderRole.name}" }
                     if (deduped.isNotEmpty() && key != lastSyncedFolderKey) {
-                        if (GoogleDriveAuthManager.getTokenOrNull() != null) {
-                            syncDriveNow()
+                        val cached = driveIndexCache.load(workspaceId, key)
+                        if (cached != null) {
+                            lastSyncedFolderKey = key
+                            _uiState.update {
+                                it.copy(
+                                    mediaItems = cached.result.items,
+                                    musicOnlyItems = cached.result.musicOnlyItems,
+                                    folderDiagnostics = cached.result.folderDiagnostics,
+                                    syncWarnings = cached.result.warnings,
+                                    isIndexing = false,
+                                    hasSyncedOnce = true,
+                                    indexProgress = null,
+                                    needsDriveAuth = GoogleDriveAuthManager.getTokenOrNull() == null,
+                                )
+                            }
+                            refreshTempCacheSize()
+                        } else if (GoogleDriveAuthManager.getTokenOrNull() != null) {
+                            syncDriveNow(forceRefresh = true)
                         } else {
                             _uiState.update { it.copy(needsDriveAuth = true) }
                         }
                     } else if (deduped.isEmpty()) {
                         lastSyncedFolderKey = ""
+                        driveIndexCache.clear()
+                        refreshTempCacheSize()
                         _uiState.update {
                             it.copy(mediaItems = emptyList(), musicOnlyItems = emptyList(), folderDiagnostics = emptyList(), syncWarnings = emptyList())
                         }
@@ -498,6 +556,7 @@ class KinsfolkViewModel(
             workspaceRepo.leaveWorkspace(ws.docId, fallbackId, userDisplayName)
                 .onSuccess {
                     detachWorkspaceBuckets()
+                    clearTempCacheInternal()
                     _uiState.update {
                         it.copy(
                             workspaceBusy = false,
@@ -528,6 +587,7 @@ class KinsfolkViewModel(
             workspaceRepo.deleteWorkspace(ws.docId, ws.inviteCode, fallbackId, userDisplayName)
                 .onSuccess {
                     detachWorkspaceBuckets()
+                    clearTempCacheInternal()
                     _uiState.update {
                         it.copy(
                             workspaceBusy = false,
@@ -586,12 +646,46 @@ class KinsfolkViewModel(
         }
     }
 
-    fun syncDriveNow() {
+    fun syncDriveNow(forceRefresh: Boolean = false) {
         val folders = _uiState.value.connectedFolders
         if (folders.isEmpty()) {
             _uiState.update { it.copy(isIndexing = false, hasSyncedOnce = true, mediaItems = emptyList()) }
             return
         }
+        val wsId = activeWorkspaceId
+        val folderKey = folders.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}:${it.folderRole.name}" }
+        if (!forceRefresh && wsId != null) {
+            viewModelScope.launch {
+                val cached = driveIndexCache.load(wsId, folderKey)
+                if (cached != null) {
+                    lastSyncedFolderKey = folderKey
+                    _uiState.update {
+                        it.copy(
+                            mediaItems = cached.result.items,
+                            musicOnlyItems = cached.result.musicOnlyItems,
+                            folderDiagnostics = cached.result.folderDiagnostics,
+                            syncWarnings = cached.result.warnings,
+                            isIndexing = false,
+                            hasSyncedOnce = true,
+                            indexProgress = null,
+                            needsDriveAuth = GoogleDriveAuthManager.getTokenOrNull() == null,
+                        )
+                    }
+                    refreshTempCacheSize()
+                } else {
+                    performDriveSync(wsId, folderKey, folders)
+                }
+            }
+            return
+        }
+        performDriveSync(wsId, folderKey, folders)
+    }
+
+    private fun performDriveSync(
+        wsId: String?,
+        folderKey: String,
+        folders: List<ConnectedFolder>,
+    ) {
         val token = GoogleDriveAuthManager.getTokenOrNull()
         if (token.isNullOrBlank()) {
             _uiState.update { it.copy(needsDriveAuth = true) }
@@ -609,7 +703,10 @@ class KinsfolkViewModel(
                         _uiState.update { it.copy(indexProgress = prog) }
                     }
                 )
-                lastSyncedFolderKey = folders.joinToString("|") { "${it.id}:${it.resourceKey.orEmpty()}:${it.folderRole.name}" }
+                lastSyncedFolderKey = folderKey
+                if (wsId != null) {
+                    driveIndexCache.save(wsId, folderKey, result)
+                }
                 _uiState.update {
                     it.copy(
                         mediaItems = result.items,
@@ -622,6 +719,7 @@ class KinsfolkViewModel(
                         needsDriveAuth = false,
                     )
                 }
+                refreshTempCacheSize()
             } catch (e: DriveAuthError) {
                 GoogleDriveAuthManager.clearInMemoryToken()
                 _uiState.update {
@@ -921,6 +1019,7 @@ class KinsfolkViewModel(
             it.copy(
                 activeViewerItemId = itemId,
                 startSlideshowOnOpen = startSlideshow,
+                isSlideshowActive = startSlideshow,
                 showInfoPanel = false,
             )
         }
@@ -928,13 +1027,56 @@ class KinsfolkViewModel(
     }
 
     fun selectViewerItem(itemId: String) {
-        _uiState.update { it.copy(activeViewerItemId = itemId, startSlideshowOnOpen = false) }
+        _uiState.update {
+            it.copy(
+                activeViewerItemId = itemId,
+                startSlideshowOnOpen = it.isSlideshowActive,
+            )
+        }
         viewModelScope.launch { preferencesStore.recordViewedItem(itemId) }
     }
 
-    fun closeViewer() {
+    fun setSlideshowActive(active: Boolean) {
         _uiState.update {
-            it.copy(activeViewerItemId = null, startSlideshowOnOpen = false, showInfoPanel = false)
+            it.copy(isSlideshowActive = active, startSlideshowOnOpen = active)
+        }
+    }
+
+    fun advanceSlideshow(step: Int) {
+        val state = _uiState.value
+        val activeId = state.activeViewerItemId ?: return
+        val playable = state.visibleItems.filter { it.kind == MediaKind.PHOTO || it.kind == MediaKind.VIDEO }
+            .ifEmpty { state.visibleItems }
+        if (playable.size <= 1) return
+        val currentIdx = playable.indexOfFirst { it.id == activeId }.coerceAtLeast(0)
+        val cfg = state.slideshowConfig
+        val nextIdx = if (step > 0 && cfg.shuffle && state.isSlideshowActive) {
+            var candidate = kotlin.random.Random.nextInt(playable.size)
+            if (candidate == currentIdx) candidate = (currentIdx + 1) % playable.size
+            candidate
+        } else {
+            val raw = currentIdx + step
+            when {
+                raw in playable.indices -> raw
+                cfg.repeat -> if (raw >= playable.size) 0 else playable.lastIndex
+                else -> {
+                    _uiState.update { it.copy(isSlideshowActive = false, startSlideshowOnOpen = false) }
+                    return
+                }
+            }
+        }
+        selectViewerItem(playable[nextIdx].id)
+    }
+
+    fun closeViewer() {
+        audioController.resumeAfterVideo()
+        _uiState.update {
+            it.copy(
+                activeViewerItemId = null,
+                startSlideshowOnOpen = false,
+                isSlideshowActive = false,
+                showInfoPanel = false,
+            )
         }
     }
 
@@ -980,7 +1122,7 @@ class KinsfolkViewModel(
                 emitMessage("No songs found in selected folder — slideshow started silently.")
             }
         }
-        val first = _uiState.value.visibleItems.firstOrNull { it.kind == MediaKind.PHOTO }
+        val first = _uiState.value.visibleItems.firstOrNull { it.kind == MediaKind.PHOTO || it.kind == MediaKind.VIDEO }
             ?: _uiState.value.visibleItems.firstOrNull()
         if (first != null) {
             openViewer(first.id, startSlideshow = true)
@@ -989,6 +1131,74 @@ class KinsfolkViewModel(
 
     fun setShowMusicPlayerSheet(show: Boolean) {
         _uiState.update { it.copy(showMusicPlayerSheet = show) }
+    }
+
+    fun startMemoriesSlideshow(memories: List<MediaItem>) {
+        val first = memories.firstOrNull { it.kind == MediaKind.PHOTO || it.kind == MediaKind.VIDEO }
+            ?: memories.firstOrNull()
+            ?: return
+        openViewer(first.id, startSlideshow = true)
+    }
+
+    // --- Grid Density & Temporary Cache ---
+
+    fun setGridColumnOverride(columns: Int) {
+        val normalized = if (columns <= 0) 0 else columns.coerceIn(2, 10)
+        _uiState.update { it.copy(gridColumnOverride = normalized) }
+        viewModelScope.launch { preferencesStore.setGridColumnOverride(normalized) }
+    }
+
+    fun refreshTempCacheSize() {
+        viewModelScope.launch {
+            val bytes = runCatching { onReadCacheBytes() }.getOrDefault(0L)
+            _uiState.update { it.copy(tempCacheSizeBytes = bytes) }
+        }
+    }
+
+    fun clearTempCache() {
+        viewModelScope.launch {
+            clearTempCacheInternal()
+            lastSyncedFolderKey = ""
+            emitMessage("Temporary cache cleared. Pull to refresh or tap Sync anytime.")
+        }
+    }
+
+    private suspend fun clearTempCacheInternal() {
+        runCatching { onClearCaches() }
+        _uiState.update { it.copy(tempCacheSizeBytes = 0L) }
+    }
+
+    // --- App Updates (GitHub Releases) ---
+
+    fun setShowAppUpdateDialog(show: Boolean) {
+        _uiState.update { it.copy(showAppUpdateDialog = show) }
+    }
+
+    fun updateAppUpdateSettings(settings: UpdateSettings) {
+        _uiState.update { it.copy(updateSettings = settings) }
+        viewModelScope.launch { preferencesStore.setUpdateSettings(settings) }
+    }
+
+    fun checkForAppUpdatesNow() {
+        val settings = _uiState.value.updateSettings
+        viewModelScope.launch {
+            val rel = updateManager.checkForUpdates(settings.activeRepoSlug, quiet = false)
+            val updated = settings.copy(
+                lastCheckedAtMs = System.currentTimeMillis(),
+                latestKnownTag = rel?.tagName,
+            )
+            preferencesStore.setUpdateSettings(updated)
+        }
+    }
+
+    fun startAppUpdateDownload(release: ReleaseInfo) {
+        viewModelScope.launch {
+            updateManager.downloadAndPrepareInstall(release)
+        }
+    }
+
+    fun cancelAppUpdateDownload(release: ReleaseInfo?) {
+        updateManager.cancelDownload(release, _uiState.value.updateSettings.activeRepoSlug)
     }
 
     fun playMusicFromFolder(option: MusicFolderOption) {
@@ -1179,7 +1389,7 @@ class KinsfolkViewModel(
             val wsId = _uiState.value.activeWorkspace?.docId ?: return@requireOrganizer
             viewModelScope.launch {
                 workspaceRepo.removeConnectedFolder(wsId, folderId)
-                    .onSuccess { emitMessage("Folder disconnected from Kinsfolk (Drive files untouched).") }
+                    .onSuccess { emitMessage("Folder disconnected from Signage (Drive files untouched).") }
                     .onFailure { emitMessage(it.localizedMessage ?: "Could not remove folder.") }
             }
         }
@@ -1318,6 +1528,47 @@ class KinsfolkViewModel(
         }
     }
 
+    // Family members can add lightweight emoji reactions or 1-line memory notes without needing Organizer PIN
+    fun addReaction(itemId: String, emoji: String) {
+        val wsId = _uiState.value.activeWorkspace?.docId ?: return
+        val cur = _uiState.value.mediaFlags[itemId] ?: MediaFlags()
+        val updatedReactions = cur.reactions.toMutableMap().apply {
+            this[emoji] = (this[emoji] ?: 0) + 1
+        }
+        val next = cur.copy(reactions = updatedReactions, updatedBy = currentUserId)
+        _uiState.update { it.copy(mediaFlags = it.mediaFlags + (itemId to next)) }
+        viewModelScope.launch {
+            workspaceRepo.updateMediaFlagsBatch(wsId, mapOf(itemId to next))
+                .onFailure {
+                    _uiState.update { s -> s.copy(mediaFlags = s.mediaFlags + (itemId to cur)) }
+                    emitMessage("Could not save reaction: ${it.localizedMessage}")
+                }
+        }
+    }
+
+    fun saveMemoryNote(itemId: String, note: String) {
+        val wsId = _uiState.value.activeWorkspace?.docId ?: return
+        val cur = _uiState.value.mediaFlags[itemId] ?: MediaFlags()
+        val clean = note.trim().take(240).takeIf { it.isNotEmpty() }
+        val next = cur.copy(
+            note = clean,
+            noteAuthor = if (clean != null) userDisplayName else null,
+            noteUpdatedAtMs = if (clean != null) System.currentTimeMillis() else null,
+            updatedBy = currentUserId,
+        )
+        _uiState.update { it.copy(mediaFlags = it.mediaFlags + (itemId to next)) }
+        viewModelScope.launch {
+            workspaceRepo.updateMediaFlagsBatch(wsId, mapOf(itemId to next))
+                .onSuccess {
+                    emitMessage(if (clean != null) "Memory note saved." else "Memory note cleared.")
+                }
+                .onFailure {
+                    _uiState.update { s -> s.copy(mediaFlags = s.mediaFlags + (itemId to cur)) }
+                    emitMessage("Could not save note: ${it.localizedMessage}")
+                }
+        }
+    }
+
     fun setArchived(itemIds: Collection<String>, archived: Boolean) {
         if (itemIds.isEmpty()) return
         requireOrganizer {
@@ -1352,7 +1603,7 @@ class KinsfolkViewModel(
                 workspaceRepo.updateMediaFlagsBatch(wsId, updates)
                     .onSuccess {
                         emitMessage(
-                            if (trashed) "Hidden in Kinsfolk Trash (Drive files untouched)."
+                            if (trashed) "Hidden in Signage Trash (Drive files untouched)."
                             else "Restored to family library."
                         )
                         clearSelection()

@@ -43,7 +43,9 @@ class BackgroundAudioController(
 
     private var player: ExoPlayer? = null
     private var tickerJob: Job? = null
+    private var fadeJob: Job? = null
     private var originalOrder: List<MediaItem> = emptyList()
+    private var pausedForVideo = false
     private var wasPlayingBeforeVideo = false
     private var trackResourceKeys: Map<String, String> = emptyMap()
 
@@ -376,23 +378,55 @@ class BackgroundAudioController(
 
     fun pauseForVideo() {
         val exo = player ?: return
-        if (exo.isPlaying) {
-            wasPlayingBeforeVideo = true
+        if (pausedForVideo) return
+        pausedForVideo = true
+        wasPlayingBeforeVideo = exo.isPlaying || exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING
+        if (!wasPlayingBeforeVideo) return
+
+        fadeJob?.cancel()
+        val startVol = exo.volume
+        fadeJob = scope.launch {
+            val steps = 6
+            for (i in 1..steps) {
+                val frac = 1f - (i.toFloat() / steps)
+                exo.volume = (startVol * frac).coerceAtLeast(0f)
+                delay(28L)
+            }
             exo.pause()
-        } else {
-            wasPlayingBeforeVideo = false
+            exo.volume = if (_state.value.isMuted) 0f else _state.value.volume
         }
     }
 
     fun resumeAfterVideo() {
-        if (wasPlayingBeforeVideo) {
-            wasPlayingBeforeVideo = false
-            player?.play()
+        if (!pausedForVideo) return
+        pausedForVideo = false
+        val shouldResume = wasPlayingBeforeVideo
+        wasPlayingBeforeVideo = false
+        val exo = player ?: return
+        fadeJob?.cancel()
+        if (shouldResume && _state.value.tracks.isNotEmpty()) {
+            val targetVol = if (_state.value.isMuted) 0f else _state.value.volume
+            exo.volume = 0f
+            exo.play()
+            fadeJob = scope.launch {
+                val steps = 8
+                for (i in 1..steps) {
+                    val frac = i.toFloat() / steps
+                    exo.volume = (targetVol * frac).coerceIn(0f, 1f)
+                    delay(36L)
+                }
+                exo.volume = if (_state.value.isMuted) 0f else _state.value.volume
+            }
+        } else {
+            exo.volume = if (_state.value.isMuted) 0f else _state.value.volume
         }
     }
 
     fun stop() {
         stopTicker()
+        fadeJob?.cancel()
+        fadeJob = null
+        pausedForVideo = false
         wasPlayingBeforeVideo = false
         player?.stop()
         player?.clearMediaItems()
@@ -408,6 +442,10 @@ class BackgroundAudioController(
 
     fun release() {
         stopTicker()
+        fadeJob?.cancel()
+        fadeJob = null
+        pausedForVideo = false
+        wasPlayingBeforeVideo = false
         player?.release()
         player = null
     }

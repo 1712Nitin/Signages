@@ -143,7 +143,7 @@ fun AlbumsScreen(
                 IconButton(
                     onClick = {
                         val shareText = buildString {
-                            append("Check out the \"$title\" album in Kinsfolk!")
+                            append("Check out the \"$title\" album in Signage!")
                             if (!inviteCode.isNullOrBlank()) append("\nJoin with family code: $inviteCode")
                             if (selectedAlbum is AlbumSelection.DriveAlbum) {
                                 append("\nhttps://drive.google.com/drive/folders/${selectedAlbum.albumId}")

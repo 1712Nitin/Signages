@@ -454,7 +454,7 @@ class WorkspaceRepository(
             )
             updates.forEach { (itemId, flag) ->
                 val safeKey = sanitizeMapKey(itemId)
-                if (!flag.favorite && !flag.archived && !flag.trashed) {
+                if (!flag.hasAnyContent) {
                     payload["entries.$safeKey"] = FieldValue.delete()
                 } else {
                     val map = mutableMapOf<String, Any>(
@@ -464,6 +464,15 @@ class WorkspaceRepository(
                         "updatedBy" to uid,
                     )
                     flag.trashedAtMs?.let { map["trashedAtMs"] = it }
+                    val cleanReactions = flag.reactions.filterValues { it > 0 }
+                    if (cleanReactions.isNotEmpty()) {
+                        map["reactions"] = cleanReactions
+                    }
+                    flag.note?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        map["note"] = it.take(240)
+                        map["noteAuthor"] = (flag.noteAuthor ?: "").take(60)
+                        map["noteUpdatedAtMs"] = flag.noteUpdatedAtMs ?: System.currentTimeMillis()
+                    }
                     payload["entries.$safeKey"] = map
                 }
             }
@@ -539,12 +548,22 @@ class WorkspaceRepository(
         entries.forEach { (key, rawVal) ->
             val id = key as? String ?: return@forEach
             val map = rawVal as? Map<*, *> ?: return@forEach
+            val rawReactions = map["reactions"] as? Map<*, *>
+            val parsedReactions = rawReactions?.mapNotNull { (rk, rv) ->
+                val emoji = rk as? String ?: return@mapNotNull null
+                val count = (rv as? Number)?.toInt() ?: return@mapNotNull null
+                if (count > 0) emoji to count else null
+            }?.toMap().orEmpty()
             result[id] = MediaFlags(
                 favorite = (map["favorite"] as? Boolean) ?: false,
                 archived = (map["archived"] as? Boolean) ?: false,
                 trashed = (map["trashed"] as? Boolean) ?: false,
                 trashedAtMs = (map["trashedAtMs"] as? Number)?.toLong(),
                 updatedBy = (map["updatedBy"] as? String).orEmpty(),
+                reactions = parsedReactions,
+                note = (map["note"] as? String)?.takeIf { it.isNotBlank() },
+                noteAuthor = (map["noteAuthor"] as? String)?.takeIf { it.isNotBlank() },
+                noteUpdatedAtMs = (map["noteUpdatedAtMs"] as? Number)?.toLong(),
             )
         }
         return result

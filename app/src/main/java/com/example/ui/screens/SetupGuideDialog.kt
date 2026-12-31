@@ -79,17 +79,17 @@ fun SetupGuideDialog(
         0 -> listOf(
             "Each family member keeps photos & videos in their own Google Drive (free 15 GB each).",
             "Share each folder as Viewer with the other family members' Gmail accounts.",
-            "Enter the 4-digit Organizer PIN in Kinsfolk and connect each folder link once.",
+            "Enter the 4-digit Organizer PIN in Signage and connect each folder link once.",
             "Everyone in your family joins with the invite code and sees every photo together.",
         )
         1 -> listOf(
             "Create one root Family Archive folder in Google Drive.",
             "Add one subfolder per family member, then album subfolders inside each.",
-            "Kinsfolk automatically detects the member name and album name from the folder structure.",
+            "Signage automatically detects the member name and album name from the folder structure.",
         )
         else -> listOf(
             "Create one folder per album or trip (for example, Wedding Highlights).",
-            "Connect the folder in Kinsfolk—file owner names become the contributor labels.",
+            "Connect the folder in Signage—file owner names become the contributor labels.",
         )
     }
 
@@ -122,7 +122,7 @@ fun SetupGuideDialog(
                     }
                 }
                 Text(
-                    "Kinsfolk never stores photos or videos in Firebase. Everything stays permanently inside your family's Google Drive accounts.",
+                    "Signage never stores photos or videos in Firebase. Everything stays permanently inside your family's Google Drive accounts.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

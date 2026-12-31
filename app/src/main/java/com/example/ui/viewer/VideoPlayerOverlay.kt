@@ -3,6 +3,7 @@ package com.example.ui.viewer
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -33,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +70,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +85,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -121,26 +127,49 @@ fun VideoPlayerOverlay(
     onDownload: () -> Unit,
     onVideoOpened: () -> Unit = {},
     onVideoClosed: () -> Unit = {},
+    inSlideshow: Boolean = false,
+    itemPositionLabel: String? = null,
+    onSlideshowNext: () -> Unit = {},
+    onSlideshowPrev: () -> Unit = {},
+    onExitSlideshow: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
     val token = remember { GoogleDriveAuthManager.getTokenOrNull().orEmpty() }
 
-    var isPlaying by remember { mutableStateOf(true) }
-    var isBuffering by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(item.durationMillis ?: 0L) }
+    var isPlaying by remember(item.id) { mutableStateOf(true) }
+    var isBuffering by remember(item.id) { mutableStateOf(true) }
+    var errorMessage by remember(item.id) { mutableStateOf<String?>(null) }
+    var positionMs by remember(item.id) { mutableLongStateOf(0L) }
+    var durationMs by remember(item.id) { mutableLongStateOf(item.durationMillis ?: 0L) }
     var volume by remember { mutableFloatStateOf(1f) }
     var isMuted by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(1f) }
     var isLooping by remember { mutableStateOf(false) }
     var isFullscreenLandscape by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(!inSlideshow) }
     var stageFocused by remember { mutableStateOf(false) }
     var timelineFocused by remember { mutableStateOf(false) }
     val stageFocusRequester = remember { FocusRequester() }
+
+    val latestInSlideshow by rememberUpdatedState(inSlideshow)
+    val latestIsLooping by rememberUpdatedState(isLooping)
+    val latestOnSlideshowNext by rememberUpdatedState(onSlideshowNext)
+
+    // Keep screen awake while video is playing or slideshow is active
+    val keepAwake = isPlaying || inSlideshow
+    DisposableEffect(keepAwake, activity, view) {
+        if (keepAwake) {
+            view.keepScreenOn = true
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            view.keepScreenOn = false
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     val exoPlayer = remember(item.id, token) {
         val headers = mutableMapOf<String, String>()
@@ -173,10 +202,17 @@ fun VideoPlayerOverlay(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
+                if (playbackState == Player.STATE_ENDED && latestInSlideshow && !latestIsLooping) {
+                    latestOnSlideshowNext()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                errorMessage = "Could not play this video inline. Try opening it in Google Drive."
+                errorMessage = if (latestInSlideshow) {
+                    "Could not play this video inline. Skipping to next item…"
+                } else {
+                    "Could not play this video inline. Try opening it in Google Drive."
+                }
                 isBuffering = false
             }
         }
@@ -187,6 +223,16 @@ fun VideoPlayerOverlay(
             onVideoClosed()
             if (isFullscreenLandscape) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    // Never stall slideshow if a video fails to stream
+    LaunchedEffect(errorMessage, inSlideshow, item.id) {
+        if (errorMessage != null && inSlideshow) {
+            delay(2000L)
+            if (latestInSlideshow) {
+                latestOnSlideshowNext()
             }
         }
     }
@@ -206,6 +252,7 @@ fun VideoPlayerOverlay(
                 isFullscreenLandscape = false
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
+            inSlideshow -> onExitSlideshow()
             else -> onClose()
         }
     }
@@ -380,11 +427,24 @@ fun VideoPlayerOverlay(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${GalleryLogic.formatMediaDate(item.capturedAtMs)} · ${item.memberName}",
+                        text = "${GalleryLogic.formatMediaDate(item.capturedAtMs)} · ${item.memberName}" +
+                            (itemPositionLabel?.let { " · $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.8f),
                         maxLines = 1,
                     )
+                }
+                if (inSlideshow) {
+                    IconButton(
+                        onClick = onExitSlideshow,
+                        modifier = Modifier.tvFocusRing().testTag("video_exit_slideshow"),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Slideshow,
+                            contentDescription = "Pause slideshow",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDownload,
@@ -397,6 +457,50 @@ fun VideoPlayerOverlay(
                     modifier = Modifier.tvFocusRing().testTag("video_info_button"),
                 ) {
                     Icon(Icons.Rounded.Info, contentDescription = "Video details", tint = Color.White)
+                }
+            }
+        }
+
+        // Prev / Next side arrows when playing inside Slideshow
+        AnimatedVisibility(
+            visible = controlsVisible && inSlideshow,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            Surface(
+                onClick = onSlideshowPrev,
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.48f),
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .size(48.dp)
+                    .tvFocusRing(CircleShape)
+                    .testTag("video_slideshow_prev"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Previous", tint = Color.White)
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = controlsVisible && inSlideshow,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            Surface(
+                onClick = onSlideshowNext,
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.48f),
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .size(48.dp)
+                    .tvFocusRing(CircleShape)
+                    .testTag("video_slideshow_next"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Next", tint = Color.White)
                 }
             }
         }

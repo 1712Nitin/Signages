@@ -357,3 +357,47 @@ test("Folders bucket stores optional folderRole 'MUSIC' cleanly", async () => {
   );
 });
 
+test("Flags bucket stores family reactions and memory notes safely", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ts = new Date(Date.now() - 5000);
+    const wsRef = db.collection("workspaces").doc(WORKSPACE_ID);
+    await wsRef.set(workspacePayload(ALICE_UID, [ALICE_UID, BOB_UID], ts));
+    await wsRef.collection("data").doc("flags").set({
+      entries: {},
+      updatedBy: ALICE_UID,
+      updatedAt: ts,
+    });
+  });
+
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carol = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const flagsRef = bob.collection("workspaces").doc(WORKSPACE_ID).collection("data").doc("flags");
+
+  await assertSucceeds(
+    flagsRef.update({
+      "entries.photo_001": {
+        favorite: false,
+        archived: false,
+        trashed: false,
+        reactions: { "❤️": 2, "😂": 1 },
+        note: "Grandma's 70th birthday dinner!",
+        noteAuthor: "Bob",
+        noteUpdatedAtMs: Date.now(),
+        updatedBy: BOB_UID,
+      },
+      updatedBy: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertFails(
+    carol.collection("workspaces").doc(WORKSPACE_ID).collection("data").doc("flags").update({
+      "entries.photo_001": { note: "Unauthorized", updatedBy: CAROL_UID },
+      updatedBy: CAROL_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+

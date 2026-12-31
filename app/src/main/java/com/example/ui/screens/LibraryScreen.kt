@@ -39,17 +39,26 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +103,10 @@ fun LibraryScreen(
     isSelectionMode: Boolean,
     themeMode: ThemeMode,
     columnCount: Int,
+    gridColumnOverride: Int = 0,
+    autoColumnCount: Int = 3,
+    isWideScreen: Boolean = false,
+    tempCacheSizeBytes: Long = 0L,
     onOpenScope: (LibraryScope) -> Unit,
     onCloseScope: () -> Unit,
     onClearTrash: () -> Unit,
@@ -112,8 +125,13 @@ fun LibraryScreen(
     onToggleOrganizerLock: () -> Unit,
     onOpenThemeDialog: () -> Unit,
     onOpenSetizenStudio: () -> Unit,
+    onOpenAppUpdates: () -> Unit,
     onOpenSetupGuide: () -> Unit,
+    onGridColumnOverrideChange: (Int) -> Unit = {},
+    onClearTempCache: () -> Unit = {},
     onSignOut: () -> Unit,
+    currentVersionName: String = "1.0.0",
+    updateAvailableTag: String? = null,
     modifier: Modifier = Modifier,
 ) {
     if (scope != LibraryScope.TIMELINE) {
@@ -142,7 +160,7 @@ fun LibraryScreen(
                     Text(title, style = MaterialTheme.typography.titleLarge)
                     if (scope == LibraryScope.TRASH) {
                         Text(
-                            "Soft-hidden inside Kinsfolk only · Drive files are never deleted",
+                            "Soft-hidden inside Signage only · Drive files are never deleted",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -177,7 +195,7 @@ fun LibraryScreen(
                         LibraryScope.FAVORITES -> "Tap the heart icon on any photo or video to keep it handy here."
                         LibraryScope.RECENTLY_VIEWED -> "Items you open on this device will appear here automatically."
                         LibraryScope.ARCHIVE -> "Archived items stay hidden from the main timeline while remaining in albums."
-                        LibraryScope.TRASH -> "Items hidden in Kinsfolk appear here so you can restore them anytime."
+                        LibraryScope.TRASH -> "Items hidden in Signage appear here so you can restore them anytime."
                         else -> "Connect a Drive folder to see recently added items."
                     },
                     primaryLabel = "Back to Library",
@@ -329,12 +347,39 @@ fun LibraryScreen(
                         testTag = "settings_theme_row",
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    GridDensitySettingRow(
+                        activeColumns = columnCount,
+                        overrideColumns = gridColumnOverride,
+                        autoColumns = autoColumnCount,
+                        minCols = if (isWideScreen) 3 else 2,
+                        maxCols = if (isWideScreen) 10 else 8,
+                        onChange = onGridColumnOverrideChange,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRow(
                         icon = Icons.Rounded.AutoAwesome,
                         title = "Setizen Studio",
                         subtitle = "Cyberpunk wallpapers, frosted glass blur & ambient motion",
                         onClick = onOpenSetizenStudio,
                         testTag = "settings_setizen_studio_row",
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    TemporaryCacheRow(
+                        cacheSizeBytes = tempCacheSizeBytes,
+                        onClear = onClearTempCache,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = "App Updates",
+                        subtitle = if (!updateAvailableTag.isNullOrBlank()) {
+                            "Update available: $updateAvailableTag (installed v$currentVersionName)"
+                        } else {
+                            "Installed v$currentVersionName · Check for updates"
+                        },
+                        showBadgeDot = !updateAvailableTag.isNullOrBlank(),
+                        onClick = onOpenAppUpdates,
+                        testTag = "settings_app_updates_row",
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRow(
@@ -461,6 +506,7 @@ private fun SettingsRow(
     subtitle: String,
     onClick: () -> Unit,
     destructive: Boolean = false,
+    showBadgeDot: Boolean = false,
     testTag: String = "",
 ) {
     Row(
@@ -472,12 +518,14 @@ private fun SettingsRow(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
+        BadgedBox(badge = { if (showBadgeDot) Badge() }) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -507,7 +555,7 @@ private fun DuplicatesView(
         EmptyStateCard(
             icon = Icons.Rounded.FilterNone,
             title = "No duplicates detected",
-            body = "Kinsfolk compares Google Drive MD5 checksums and matching file name + size pairs across your connected folders.",
+            body = "Signage compares Google Drive MD5 checksums and matching file name + size pairs across your connected folders.",
             primaryLabel = "Back to Library",
             onPrimaryClick = onBackToLibrary,
         )
@@ -582,3 +630,146 @@ private fun DuplicatesView(
         }
     }
 }
+
+@Composable
+private fun GridDensitySettingRow(
+    activeColumns: Int,
+    overrideColumns: Int,
+    autoColumns: Int,
+    minCols: Int,
+    maxCols: Int,
+    onChange: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.GridView,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Photo Grid Size",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (overrideColumns == 0) {
+                        "Auto ($autoColumns per row) · Slide to resize thumbnails"
+                    } else {
+                        "$activeColumns photos per row · ${if (activeColumns >= maxCols - 1) "Compact" else if (activeColumns <= minCols) "Large" else "Balanced"}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilterChip(
+                selected = overrideColumns == 0,
+                onClick = { onChange(0) },
+                label = { Text("Auto") },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).testTag("settings_grid_auto_chip"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Large",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = activeColumns.coerceIn(minCols, maxCols).toFloat(),
+                onValueChange = { onChange(it.roundToInt().coerceIn(minCols, maxCols)) },
+                valueRange = minCols.toFloat()..maxCols.toFloat(),
+                steps = (maxCols - minCols - 1).coerceAtLeast(0),
+                modifier = Modifier
+                    .weight(1f)
+                    .tvFocusRing(RoundedCornerShape(8.dp), focusedScale = 1f)
+                    .testTag("settings_grid_size_slider"),
+            )
+            Text(
+                text = "Tiny",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // Subtle live column preview bar
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 36.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val previewCount = activeColumns.coerceIn(minCols, maxCols)
+            repeat(previewCount) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemporaryCacheRow(
+    cacheSizeBytes: Long,
+    onClear: () -> Unit,
+) {
+    val label = if (cacheSizeBytes <= 0L) {
+        "Empty · Auto-capped at 64 MB (6h index)"
+    } else {
+        "${GalleryLogic.formatFileSize(cacheSizeBytes)} used · Auto-capped at 64 MB"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("settings_temp_cache_row"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CleaningServices,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Temporary Cache",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        OutlinedButton(
+            onClick = onClear,
+            enabled = cacheSizeBytes > 0L,
+            modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("settings_clear_cache_btn"),
+        ) {
+            Text("Clear")
+        }
+    }
+}
+

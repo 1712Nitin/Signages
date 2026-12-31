@@ -130,7 +130,14 @@ data class MediaFlags(
     val trashed: Boolean = false,
     val trashedAtMs: Long? = null,
     val updatedBy: String = "",
-)
+    val reactions: Map<String, Int> = emptyMap(),
+    val note: String? = null,
+    val noteAuthor: String? = null,
+    val noteUpdatedAtMs: Long? = null,
+) {
+    val hasAnyContent: Boolean
+        get() = favorite || archived || trashed || reactions.values.any { it > 0 } || !note.isNullOrBlank()
+}
 
 data class AlbumSummary(
     val id: String,
@@ -212,6 +219,8 @@ data class SlideshowConfig(
     val fadeColorHex: Long = 0xFF000000L,
     val shuffle: Boolean = false,
     val repeat: Boolean = true,
+    val kenBurnsEnabled: Boolean = true,
+    val showCaptions: Boolean = true,
     val musicEnabled: Boolean = false,
     val musicFolderId: String? = null,
     val musicShuffle: Boolean = false,

@@ -14,6 +14,7 @@ import com.example.data.model.AudioRepeatMode
 import com.example.data.model.SetizenConfig
 import com.example.data.model.SlideshowConfig
 import com.example.data.model.SortOrder
+import com.example.data.update.UpdateSettings
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,8 @@ class PreferencesStore(private val context: Context) {
         val SLIDESHOW_FADE_COLOR = longPreferencesKey("slideshow_fade_color_hex")
         val SLIDESHOW_SHUFFLE = booleanPreferencesKey("slideshow_shuffle")
         val SLIDESHOW_REPEAT = booleanPreferencesKey("slideshow_repeat")
+        val SLIDESHOW_KEN_BURNS = booleanPreferencesKey("slideshow_ken_burns")
+        val SLIDESHOW_SHOW_CAPTIONS = booleanPreferencesKey("slideshow_show_captions")
         val SLIDESHOW_MUSIC_ENABLED = booleanPreferencesKey("slideshow_music_enabled")
         val SLIDESHOW_MUSIC_FOLDER_ID = stringPreferencesKey("slideshow_music_folder_id")
         val SLIDESHOW_MUSIC_SHUFFLE = booleanPreferencesKey("slideshow_music_shuffle")
@@ -43,7 +46,13 @@ class PreferencesStore(private val context: Context) {
         val SETIZEN_DIM_OPACITY = floatPreferencesKey("setizen_dim_opacity")
         val SETIZEN_BLUR_RADIUS = floatPreferencesKey("setizen_blur_radius_dp")
         val SETIZEN_AMBIENT_MOTION = booleanPreferencesKey("setizen_ambient_motion")
+        val UPDATE_USE_CUSTOM_REPO = booleanPreferencesKey("update_use_custom_repo")
+        val UPDATE_CUSTOM_REPO_SLUG = stringPreferencesKey("update_custom_repo_slug")
+        val UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check")
+        val UPDATE_LAST_CHECKED_MS = longPreferencesKey("update_last_checked_ms")
+        val UPDATE_LATEST_TAG = stringPreferencesKey("update_latest_known_tag")
         val RECENTLY_VIEWED = stringPreferencesKey("recently_viewed_ids")
+        val GRID_COLUMN_OVERRIDE = intPreferencesKey("grid_column_override")
     }
 
     val themeMode: Flow<ThemeMode> = context.kinsfolkDataStore.data.map { prefs ->
@@ -61,11 +70,23 @@ class PreferencesStore(private val context: Context) {
             fadeColorHex = prefs[Keys.SLIDESHOW_FADE_COLOR] ?: 0xFF000000L,
             shuffle = prefs[Keys.SLIDESHOW_SHUFFLE] ?: false,
             repeat = prefs[Keys.SLIDESHOW_REPEAT] ?: true,
+            kenBurnsEnabled = prefs[Keys.SLIDESHOW_KEN_BURNS] ?: true,
+            showCaptions = prefs[Keys.SLIDESHOW_SHOW_CAPTIONS] ?: true,
             musicEnabled = prefs[Keys.SLIDESHOW_MUSIC_ENABLED] ?: false,
             musicFolderId = prefs[Keys.SLIDESHOW_MUSIC_FOLDER_ID]?.takeIf { it.isNotBlank() },
             musicShuffle = prefs[Keys.SLIDESHOW_MUSIC_SHUFFLE] ?: false,
             musicRepeatMode = AudioRepeatMode.fromStored(prefs[Keys.SLIDESHOW_MUSIC_REPEAT]),
             musicVolume = (prefs[Keys.SLIDESHOW_MUSIC_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
+        )
+    }
+
+    val updateSettings: Flow<UpdateSettings> = context.kinsfolkDataStore.data.map { prefs ->
+        UpdateSettings(
+            useCustomRepo = prefs[Keys.UPDATE_USE_CUSTOM_REPO] ?: false,
+            customRepoSlug = prefs[Keys.UPDATE_CUSTOM_REPO_SLUG].orEmpty(),
+            autoCheckUpdates = prefs[Keys.UPDATE_AUTO_CHECK] ?: true,
+            lastCheckedAtMs = prefs[Keys.UPDATE_LAST_CHECKED_MS] ?: 0L,
+            latestKnownTag = prefs[Keys.UPDATE_LATEST_TAG]?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -87,6 +108,16 @@ class PreferencesStore(private val context: Context) {
             ?: emptyList()
     }
 
+    val gridColumnOverride: Flow<Int> = context.kinsfolkDataStore.data.map { prefs ->
+        (prefs[Keys.GRID_COLUMN_OVERRIDE] ?: 0).let { if (it == 0) 0 else it.coerceIn(2, 10) }
+    }
+
+    suspend fun setGridColumnOverride(columns: Int) {
+        context.kinsfolkDataStore.edit {
+            it[Keys.GRID_COLUMN_OVERRIDE] = if (columns <= 0) 0 else columns.coerceIn(2, 10)
+        }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.kinsfolkDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
@@ -102,6 +133,8 @@ class PreferencesStore(private val context: Context) {
             it[Keys.SLIDESHOW_FADE_COLOR] = config.fadeColorHex
             it[Keys.SLIDESHOW_SHUFFLE] = config.shuffle
             it[Keys.SLIDESHOW_REPEAT] = config.repeat
+            it[Keys.SLIDESHOW_KEN_BURNS] = config.kenBurnsEnabled
+            it[Keys.SLIDESHOW_SHOW_CAPTIONS] = config.showCaptions
             it[Keys.SLIDESHOW_MUSIC_ENABLED] = config.musicEnabled
             if (config.musicFolderId.isNullOrBlank()) {
                 it.remove(Keys.SLIDESHOW_MUSIC_FOLDER_ID)
@@ -111,6 +144,20 @@ class PreferencesStore(private val context: Context) {
             it[Keys.SLIDESHOW_MUSIC_SHUFFLE] = config.musicShuffle
             it[Keys.SLIDESHOW_MUSIC_REPEAT] = config.musicRepeatMode.name
             it[Keys.SLIDESHOW_MUSIC_VOLUME] = config.musicVolume.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun setUpdateSettings(settings: UpdateSettings) {
+        context.kinsfolkDataStore.edit {
+            it[Keys.UPDATE_USE_CUSTOM_REPO] = settings.useCustomRepo
+            it[Keys.UPDATE_CUSTOM_REPO_SLUG] = settings.customRepoSlug.trim()
+            it[Keys.UPDATE_AUTO_CHECK] = settings.autoCheckUpdates
+            it[Keys.UPDATE_LAST_CHECKED_MS] = settings.lastCheckedAtMs
+            if (settings.latestKnownTag.isNullOrBlank()) {
+                it.remove(Keys.UPDATE_LATEST_TAG)
+            } else {
+                it[Keys.UPDATE_LATEST_TAG] = settings.latestKnownTag
+            }
         }
     }
 

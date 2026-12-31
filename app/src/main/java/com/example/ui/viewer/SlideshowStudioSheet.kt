@@ -312,8 +312,11 @@ fun SlideshowStudioDialog(
                     }
                 }
 
-                // Slide Order Chips
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Slide Order, Ken Burns Motion & Captions Chips
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
                         selected = draft.shuffle,
                         onClick = { draft = draft.copy(shuffle = !draft.shuffle) },
@@ -327,6 +330,18 @@ fun SlideshowStudioDialog(
                         leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Loop slideshow") },
                         modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)),
+                    )
+                    FilterChip(
+                        selected = draft.kenBurnsEnabled,
+                        onClick = { draft = draft.copy(kenBurnsEnabled = !draft.kenBurnsEnabled) },
+                        label = { Text("Ken Burns zoom") },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).testTag("slideshow_ken_burns_chip"),
+                    )
+                    FilterChip(
+                        selected = draft.showCaptions,
+                        onClick = { draft = draft.copy(showCaptions = !draft.showCaptions) },
+                        label = { Text("Show captions") },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)).testTag("slideshow_captions_chip"),
                     )
                 }
 

@@ -98,7 +98,7 @@ fun AuthScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = "Kinsfolk",
+                            contentDescription = "Signage",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(40.dp),
                         )
@@ -107,7 +107,7 @@ fun AuthScreen(
 
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    text = "Kinsfolk",
+                    text = "Signage",
                     style = MaterialTheme.typography.displayLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )

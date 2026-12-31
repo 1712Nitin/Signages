@@ -1,28 +1,39 @@
 package com.example
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.data.auth.GoogleDriveAuthManager
 import com.example.data.drive.DriveClient
+import com.example.data.drive.DriveIndexCache
 import com.example.data.prefs.PreferencesStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class KinsfolkApp : Application(), ImageLoaderFactory {
     lateinit var preferencesStore: PreferencesStore
         private set
     lateinit var driveClient: DriveClient
+        private set
+    lateinit var driveIndexCache: DriveIndexCache
         private set
 
     private val _isOnline = MutableStateFlow(true)
@@ -32,6 +43,7 @@ class KinsfolkApp : Application(), ImageLoaderFactory {
         super.onCreate()
         preferencesStore = PreferencesStore(this)
         driveClient = DriveClient()
+        driveIndexCache = DriveIndexCache(this)
         observeNetwork()
     }
 
@@ -67,12 +79,49 @@ class KinsfolkApp : Application(), ImageLoaderFactory {
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
 
+        val isLowRam = (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        val thumbCacheDir = File(cacheDir, "thumb_cache")
+        val diskCapBytes = if (isLowRam) 32L * 1024 * 1024 else 64L * 1024 * 1024
+
         return ImageLoader.Builder(this)
             .okHttpClient(okHttp)
-            .crossfade(true)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(if (isLowRam) 0.14 else 0.22)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(thumbCacheDir)
+                    .maxSizeBytes(diskCapBytes)
+                    .build()
+            }
+            .allowRgb565(isLowRam)
+            .crossfade(180)
             .respectCacheHeaders(false)
-            .diskCache(null) // Never persist authenticated Drive thumbnails to unencrypted disk cache
             .build()
+    }
+
+    suspend fun getTempCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+        val thumbDir = File(cacheDir, "thumb_cache")
+        val thumbBytes = if (thumbDir.exists()) {
+            thumbDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        } else 0L
+        thumbBytes + driveIndexCache.sizeBytes()
+    }
+
+    suspend fun clearTempCaches() = withContext(Dispatchers.IO) {
+        val loader = Coil.imageLoader(this@KinsfolkApp)
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+        driveIndexCache.clear()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            Coil.imageLoader(this).memoryCache?.clear()
+        }
     }
 
     private fun observeNetwork() {
