@@ -134,7 +134,7 @@ class AppUpdateManager(
                 val req = Request.Builder()
                     .url(url)
                     .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "Kinsfolk-Android/${BuildConfig.VERSION_NAME}")
+                    .header("User-Agent", "Signage-Android/${BuildConfig.VERSION_NAME}")
                     .build()
 
                 client.newCall(req).execute().use { resp ->
@@ -209,7 +209,7 @@ class AppUpdateManager(
             try {
                 val req = Request.Builder()
                     .url(release.apkDownloadUrl)
-                    .header("User-Agent", "Kinsfolk-Android/${BuildConfig.VERSION_NAME}")
+                    .header("User-Agent", "Signage-Android/${BuildConfig.VERSION_NAME}")
                     .build()
                 val call = client.newCall(req)
                 activeCall = call
@@ -374,7 +374,7 @@ class AppUpdateManager(
         return try {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Kinsfolk-Android/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "Signage-Android/${BuildConfig.VERSION_NAME}")
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
@@ -417,7 +417,7 @@ class AppUpdateManager(
             title = json.optString("name").ifBlank { tag },
             body = json.optString("body").ifBlank { "Bug fixes and improvements." },
             publishedAt = json.optString("published_at").take(10),
-            apkName = apk.optString("name").ifBlank { "kinsfolk-universal.apk" },
+            apkName = apk.optString("name").ifBlank { "signage-universal.apk" },
             apkDownloadUrl = apk.optString("browser_download_url"),
             apkSizeBytes = apk.optLong("size", 0L),
             expectedSha256 = expectedSha,
@@ -427,7 +427,7 @@ class AppUpdateManager(
     }
 
     private fun sanitizeFileName(raw: String): String =
-        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "kinsfolk-update.apk" }
+        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "signage-update.apk" }
 
     companion object {
         fun compareVersions(remote: String, local: String): Int {

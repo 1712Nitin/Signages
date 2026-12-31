@@ -16,8 +16,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -230,3 +232,71 @@ fun CreateArchiveDialog(
         },
     )
 }
+
+private const val DELETE_CONFIRM_WORD = "NITIN"
+
+@Composable
+fun DeleteArchiveSafetyDialog(
+    workspaceName: String,
+    isBusy: Boolean,
+    onConfirmDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var typed by remember { mutableStateOf("") }
+    val matches = typed.trim() == DELETE_CONFIRM_WORD
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        },
+        title = { Text("Delete \"$workspaceName\"?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "This permanently deletes this Family Archive's workspace, invite code, custom albums, and flags from Firestore. Your Google Drive photos, videos, and songs remain completely untouched.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "For safety, type $DELETE_CONFIRM_WORD below to confirm deletion:",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it.take(16) },
+                    label = { Text("Type $DELETE_CONFIRM_WORD") },
+                    placeholder = { Text(DELETE_CONFIRM_WORD) },
+                    singleLine = true,
+                    isError = typed.isNotEmpty() && !matches,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth().testTag("delete_archive_confirm_input"),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isBusy && matches,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(50)).testTag("delete_archive_confirm_btn"),
+            ) {
+                Text(if (isBusy) "Deleting…" else "Delete Archive")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(RoundedCornerShape(50))) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+

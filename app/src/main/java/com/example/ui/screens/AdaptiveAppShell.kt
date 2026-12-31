@@ -783,12 +783,10 @@ fun AdaptiveAppShell(
 
         if (state.showDeleteArchiveConfirm) {
             val wsName = state.activeWorkspace?.name ?: "this archive"
-            ConfirmActionDialog(
-                title = "Delete \"$wsName\"?",
-                body = "This permanently deletes this Family Archive's workspace, invite code, custom albums, and flags from Firestore. Your Google Drive photos, videos, and songs remain completely untouched.",
-                confirmLabel = "Delete Archive",
-                destructive = true,
-                onConfirm = { viewModel.deleteActiveWorkspace() },
+            DeleteArchiveSafetyDialog(
+                workspaceName = wsName,
+                isBusy = state.workspaceBusy,
+                onConfirmDelete = { viewModel.deleteActiveWorkspace() },
                 onDismiss = { viewModel.setShowDeleteArchiveConfirm(false) },
             )
         }
