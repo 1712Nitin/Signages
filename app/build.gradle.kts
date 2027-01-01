@@ -12,8 +12,8 @@ android {
         applicationId = "com.aistudio.kinsfolk.qmrtvx"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         buildConfigField("String", "UPDATE_GITHUB_REPO", "\"1712Nitin/Signages\"")
 

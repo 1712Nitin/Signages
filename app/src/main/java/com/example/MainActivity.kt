@@ -34,6 +34,7 @@ import com.example.data.auth.DriveAuthResult
 import com.example.data.auth.GoogleDriveAuthManager
 import com.example.data.firebase.WorkspaceRepository
 import com.example.ui.KinsfolkViewModel
+import com.example.ui.components.isTelevisionDevice
 import com.example.ui.screens.AdaptiveAppShell
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.SetupGuideDialog
@@ -185,36 +186,42 @@ private fun KinsfolkRoot(
 
         val state by vm.uiState.collectAsStateWithLifecycle()
 
+        val isTv = remember(context) { context.isTelevisionDevice() }
+
         val driveAuthLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartIntentSenderForResult(),
         ) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
                 when (val authRes = GoogleDriveAuthManager.handleAuthorizationActivityResult(context, result.data)) {
                     is DriveAuthResult.Success -> vm.onDriveTokenObtained()
-                    is DriveAuthResult.Failure -> vm.onDriveAuthFailed(authRes.message)
-                    is DriveAuthResult.NeedsResolution -> vm.onDriveAuthFailed("Additional Drive permission required.")
+                    is DriveAuthResult.Failure -> vm.onDriveAuthFailed(authRes.message, isTv = isTv)
+                    is DriveAuthResult.NeedsResolution -> vm.onDriveAuthFailed("Additional Drive permission required.", isTv = isTv)
                 }
             } else {
-                vm.onDriveAuthFailed("Read-only Google Drive access was cancelled.")
+                vm.onDriveAuthFailed("Read-only Google Drive access was cancelled.", isTv = isTv)
             }
         }
 
-        val triggerDriveAuth: () -> Unit = {
+        val triggerDriveAuth: (Boolean) -> Unit = { forceDirectOnTv ->
             scope.launch {
                 when (val res = GoogleDriveAuthManager.requestReadOnlyDriveToken(context)) {
                     is DriveAuthResult.Success -> vm.onDriveTokenObtained()
                     is DriveAuthResult.NeedsResolution -> {
-                        val req = IntentSenderRequest.Builder(res.pendingIntent).build()
-                        driveAuthLauncher.launch(req)
+                        if (isTv && !forceDirectOnTv) {
+                            vm.openTvPairingDialog()
+                        } else {
+                            val req = IntentSenderRequest.Builder(res.pendingIntent).build()
+                            driveAuthLauncher.launch(req)
+                        }
                     }
-                    is DriveAuthResult.Failure -> vm.onDriveAuthFailed(res.message)
+                    is DriveAuthResult.Failure -> vm.onDriveAuthFailed(res.message, isTv = isTv)
                 }
             }
         }
 
         LaunchedEffect(vm) {
-            vm.requestDriveAuth.collect {
-                triggerDriveAuth()
+            vm.requestDriveAuth.collect { forceDirectOnTv ->
+                triggerDriveAuth(forceDirectOnTv)
             }
         }
 

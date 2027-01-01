@@ -414,6 +414,7 @@ fun AdaptiveAppShell(
                         gridColumnOverride = state.gridColumnOverride,
                         autoColumnCount = autoPhotoCols,
                         isWideScreen = isWide,
+                        isTelevision = isTv,
                         tempCacheSizeBytes = state.tempCacheSizeBytes,
                         onOpenScope = { viewModel.openLibraryScope(it) },
                         onCloseScope = { viewModel.closeLibraryScope() },
@@ -426,6 +427,10 @@ fun AdaptiveAppShell(
                         onItemLongClick = { item -> viewModel.enterSelectionMode(item.id) },
                         onEnterSelectionMode = { viewModel.enterSelectionMode() },
                         onOpenFolderManager = { viewModel.setShowFolderManager(true) },
+                        onOpenTvCompanion = {
+                            if (isTv) viewModel.openTvPairingDialog()
+                            else viewModel.setShowPhoneLinkTvDialog(true)
+                        },
                         onOpenInviteDialog = { viewModel.setShowInviteDialog(true) },
                         onOpenSwitchArchive = { viewModel.setShowSwitchArchiveDialog(true) },
                         onOpenJoinArchive = { viewModel.setShowJoinArchiveDialog(true) },
@@ -912,6 +917,25 @@ fun AdaptiveAppShell(
                         Text("Done")
                     }
                 },
+            )
+        }
+
+        if (state.showTvDrivePairingDialog) {
+            TvDrivePairingDialog(
+                initialErrorHint = state.tvPairingErrorHint,
+                onTokenReceived = { token -> viewModel.onTvPairingTokenReceived(token) },
+                onTryDirectGooglePrompt = { viewModel.tryDirectTvDrivePrompt() },
+                onDismiss = { viewModel.dismissTvPairingDialog() },
+            )
+        }
+
+        if (state.showPhoneLinkTvDialog) {
+            PhoneLinkTvDialog(
+                isBusy = state.phoneLinkTvBusy,
+                statusError = state.phoneLinkTvError,
+                didSucceed = state.phoneLinkTvSucceeded,
+                onSendToTv = { host, port, pin -> viewModel.sendDriveTokenToTv(host, port, pin) },
+                onDismiss = { viewModel.setShowPhoneLinkTvDialog(false) },
             )
         }
     }

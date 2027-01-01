@@ -70,7 +70,8 @@ import com.example.ui.PinDialogState
 
 fun Context.isTelevisionDevice(): Boolean {
     val uiMode = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
 }
 
 fun Context.openSafeHttpsUrl(rawUrl: String?): Boolean {

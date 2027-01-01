@@ -38,7 +38,7 @@ Signage ships as **one universal installable APK** (`releases/signage-universal.
   - **Any family member** can browse, search, resize grids, play videos/music, launch slideshows, add emoji reactions/notes, view EXIF/GPS details, and save copies to their device without knowing the PIN.
   - **Only Organizers** who enter the 4-digit PIN can connect/disconnect Drive folders, create/rename/delete custom albums, toggle favorites/archive/trash, or change the PIN.
 - **On This Day, Family Notes & Emoji Reactions**: Automatically surfaces memories from today's date in previous years right on the Photos timeline with 1-tap slideshow playback. Any family member can tap emoji reactions (`❤️ 😂 😍 🎉 🙏`) or leave a short memory note inside the viewer & Info Panel—synced as tiny text metadata in Firestore.
-- **In-App Updates (`Library → App Updates`)**: Factory-configured to check **`1712Nitin/Signages`** on GitHub Releases (with a **Manual / Custom Repo** toggle and **Reset to Factory** button). Downloads the universal APK over HTTPS with live progress, verifies **SHA-256** checksums, handles Android's one-time *Install unknown apps* setting, and hands off to the official Android installer—plus an optional daily background check with a subtle Library update badge. Current release build: **`v1.0.1` (`versionCode = 2`)**.
+- **In-App Updates (`Library → App Updates`)**: Factory-configured to check **`1712Nitin/Signages`** on GitHub Releases (with a **Manual / Custom Repo** toggle and **Reset to Factory** button). Downloads the universal APK over HTTPS with live progress, verifies **SHA-256** checksums, handles Android's one-time *Install unknown apps* setting, and hands off to the official Android installer—plus an optional daily background check with a subtle Library update badge. Current release build: **`v1.0.2` (`versionCode = 3`)**.
 - **Lightweight Optimized Build (`6.0 MB`)**: R8 code & resource shrinking, WebP-compressed Setizen wallpapers, launcher foreground & TV banner, deduplicated drawables, Compose `contentType` recycling, and low-RAM-aware Coil caching.
 - **Media3 ExoPlayer Video Streaming**: Streams videos directly from Google Drive with play/pause, volume slider & mute, playback speed (`0.5x`–`2x`), timeline scrubbing, ±10s seek, looping, fullscreen landscape toggle, slideshow next/prev controls, and "Open in Google Drive" fallback.
 - **Albums, Search & Library Utilities**: Custom family albums (with custom cover selection & share invite), auto-detected Google Drive albums, member avatars, keyword + media-type + member + year + sort filters, Favorites, Recently Added, Recently Viewed, Archive, soft Trash, Duplicate Detection (MD5 checksum & file name/size), and zero-permission `MediaStore` bulk downloads.
@@ -64,13 +64,21 @@ Download **`releases/signage-universal.apk`** (`6.0 MB`) and optional **`release
     ```
   - **Signage** will appear in your Android TV Apps row with its custom 16:9 banner and tilted blackhole launcher icon.
 
-### 2. Google Cloud OAuth Note (Important for Family Members)
+### 2. Google Drive on Android TV (Wi-Fi Phone Pairing)
+
+Google Play Services on Android TV / Google TV restricts on-screen OAuth consent for `drive.readonly` (`Error 400: invalid_request`). **Signage v1.0.2+** handles this automatically:
+
+1. On your **TV**, tap **Refresh** / **Connect Google Drive** (or **Library → Connect Drive via Phone**) to display a 6-digit **Pairing PIN** and local Wi-Fi address.
+2. On your **Phone** (same Wi-Fi), open **Signage → Library → Link TV Drive**, pick your TV (auto-discovered via Wi-Fi, or enter IP & port), type the 6-digit PIN, and tap **Approve & Send**.
+3. The TV receives your temporary read-only Drive token strictly in memory (never written to disk or Firestore) and immediately syncs all shared photos, videos, and music.
+
+### 3. Google Cloud OAuth Note (Important for Family Members)
 
 This build is debug-signed (`debug.keystore`) with its SHA-1 already registered in Firebase & Google Cloud project **`gen-lang-client-0652947860`**, so Google Sign-In works immediately out of the box when sideloaded (and upgrades smoothly in-place over previous versions since the `applicationId` and signing key are preserved).
 
 If a family member sees **`Error 403: access_denied`** while signing in, open **Google Cloud Console → Google Auth Platform → Audience → Test users** for project `gen-lang-client-0652947860` and add their Gmail address (required while the OAuth consent screen is in Testing mode).
 
-### 3. Sharing Drive Folders With Your Family
+### 4. Sharing Drive Folders With Your Family
 
 1. Have each contributor put photos/videos in a Google Drive folder and share it (**Viewer** access) with the Gmail accounts of everyone who will view it (including the Gmail signed into your TV).
 2. One organizer creates a **Family Library** in Signage, sets a **4-digit Organizer PIN**, and shares the **Invite Code** (e.g., `KF7A9C2E`) with family members.

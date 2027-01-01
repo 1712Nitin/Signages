@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.audio.BackgroundAudioController
 import com.example.data.auth.GoogleDriveAuthManager
+import com.example.data.auth.TvCompanionAuth
 import com.example.data.drive.DriveAuthError
 import com.example.data.drive.DriveClient
 import com.example.data.drive.DriveIndexCache
@@ -134,6 +135,12 @@ data class KinsfolkUiState(
     val showDeleteAlbumDialog: CustomAlbum? = null,
     val showPickCoverAlbum: CustomAlbum? = null,
     val showInviteDialog: Boolean = false,
+    val showTvDrivePairingDialog: Boolean = false,
+    val tvPairingErrorHint: String? = null,
+    val showPhoneLinkTvDialog: Boolean = false,
+    val phoneLinkTvBusy: Boolean = false,
+    val phoneLinkTvError: String? = null,
+    val phoneLinkTvSucceeded: Boolean = false,
 
     val folderCandidates: List<SharedFolderCandidate> = emptyList(),
     val isLoadingCandidates: Boolean = false,
@@ -623,15 +630,122 @@ class KinsfolkViewModel(
         }
     }
 
-    fun onDriveAuthFailed(message: String) {
+    fun onDriveAuthFailed(message: String, isTv: Boolean = false) {
         pendingDriveActionAfterAuth = null
-        _uiState.update { it.copy(syncError = message, isIndexing = false, needsDriveAuth = true) }
+        _uiState.update {
+            it.copy(
+                syncError = message,
+                isIndexing = false,
+                needsDriveAuth = true,
+                phoneLinkTvBusy = false,
+                phoneLinkTvError = if (it.showPhoneLinkTvDialog) message else it.phoneLinkTvError,
+                showTvDrivePairingDialog = if (isTv) true else it.showTvDrivePairingDialog,
+                tvPairingErrorHint = if (isTv) {
+                    "Google TV blocked the on-TV consent screen. Pair with Signage on your phone over Wi-Fi instead."
+                } else {
+                    it.tvPairingErrorHint
+                },
+            )
+        }
         emitMessage(message)
+    }
+
+    fun openTvPairingDialog(errorHint: String? = null) {
+        _uiState.update {
+            it.copy(
+                showTvDrivePairingDialog = true,
+                tvPairingErrorHint = errorHint,
+                isIndexing = false,
+            )
+        }
+    }
+
+    fun dismissTvPairingDialog() {
+        _uiState.update { it.copy(showTvDrivePairingDialog = false, tvPairingErrorHint = null) }
+    }
+
+    fun tryDirectTvDrivePrompt() {
+        _uiState.update { it.copy(showTvDrivePairingDialog = false, tvPairingErrorHint = null) }
+        _requestDriveAuth.tryEmit(true)
+    }
+
+    fun onTvPairingTokenReceived(token: String) {
+        GoogleDriveAuthManager.setInMemoryToken(token)
+        _uiState.update {
+            it.copy(
+                showTvDrivePairingDialog = false,
+                tvPairingErrorHint = null,
+                needsDriveAuth = false,
+                syncError = null,
+            )
+        }
+        emitMessage("Google Drive connected from your phone!")
+        onDriveTokenObtained()
+    }
+
+    fun setShowPhoneLinkTvDialog(show: Boolean) {
+        _uiState.update {
+            it.copy(
+                showPhoneLinkTvDialog = show,
+                phoneLinkTvBusy = false,
+                phoneLinkTvError = if (show) null else it.phoneLinkTvError,
+                phoneLinkTvSucceeded = if (show) false else it.phoneLinkTvSucceeded,
+            )
+        }
+    }
+
+    fun sendDriveTokenToTv(host: String, port: Int, pin: String) {
+        _uiState.update { it.copy(phoneLinkTvBusy = true, phoneLinkTvError = null, phoneLinkTvSucceeded = false) }
+        val existing = GoogleDriveAuthManager.getTokenOrNull()
+        if (!existing.isNullOrBlank()) {
+            deliverTokenToTv(host, port, pin, existing)
+        } else {
+            pendingDriveActionAfterAuth = {
+                val fresh = GoogleDriveAuthManager.getTokenOrNull()
+                if (!fresh.isNullOrBlank()) {
+                    deliverTokenToTv(host, port, pin, fresh)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            phoneLinkTvBusy = false,
+                            phoneLinkTvError = "Could not authorize Google Drive on this phone.",
+                        )
+                    }
+                }
+            }
+            _requestDriveAuth.tryEmit(false)
+        }
+    }
+
+    private fun deliverTokenToTv(host: String, port: Int, pin: String, token: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(phoneLinkTvBusy = true, phoneLinkTvError = null) }
+            TvCompanionAuth.sendTokenToTv(host = host, port = port, pin = pin, accessToken = token)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            phoneLinkTvBusy = false,
+                            phoneLinkTvError = null,
+                            phoneLinkTvSucceeded = true,
+                        )
+                    }
+                    emitMessage("Sent Drive access to TV!")
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            phoneLinkTvBusy = false,
+                            phoneLinkTvError = err.localizedMessage ?: "Failed to connect to TV.",
+                            phoneLinkTvSucceeded = false,
+                        )
+                    }
+                }
+        }
     }
 
     fun connectDrivePressed() {
         pendingDriveActionAfterAuth = { syncDriveNow() }
-        _requestDriveAuth.tryEmit(true)
+        _requestDriveAuth.tryEmit(false)
     }
 
     private fun withDriveToken(action: (String) -> Unit) {
@@ -642,7 +756,7 @@ class KinsfolkViewModel(
             pendingDriveActionAfterAuth = {
                 GoogleDriveAuthManager.getTokenOrNull()?.let(action)
             }
-            _requestDriveAuth.tryEmit(true)
+            _requestDriveAuth.tryEmit(false)
         }
     }
 
@@ -689,7 +803,7 @@ class KinsfolkViewModel(
         val token = GoogleDriveAuthManager.getTokenOrNull()
         if (token.isNullOrBlank()) {
             _uiState.update { it.copy(needsDriveAuth = true) }
-            _requestDriveAuth.tryEmit(true)
+            _requestDriveAuth.tryEmit(false)
             return
         }
         syncJob?.cancel()

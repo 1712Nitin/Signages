@@ -40,8 +40,10 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -106,6 +108,7 @@ fun LibraryScreen(
     gridColumnOverride: Int = 0,
     autoColumnCount: Int = 3,
     isWideScreen: Boolean = false,
+    isTelevision: Boolean = false,
     tempCacheSizeBytes: Long = 0L,
     onOpenScope: (LibraryScope) -> Unit,
     onCloseScope: () -> Unit,
@@ -115,6 +118,7 @@ fun LibraryScreen(
     onItemLongClick: (MediaItem) -> Unit,
     onEnterSelectionMode: () -> Unit,
     onOpenFolderManager: () -> Unit,
+    onOpenTvCompanion: () -> Unit = {},
     onOpenInviteDialog: () -> Unit,
     onOpenSwitchArchive: () -> Unit,
     onOpenJoinArchive: () -> Unit,
@@ -313,6 +317,18 @@ fun LibraryScreen(
                         subtitle = "$connectedFolderCount folder(s) linked to $workspaceName",
                         onClick = onOpenFolderManager,
                         testTag = "settings_folders_row",
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = if (isTelevision) Icons.Rounded.CastConnected else Icons.Rounded.PhonelinkSetup,
+                        title = if (isTelevision) "Connect Drive via Phone" else "Link TV Drive",
+                        subtitle = if (isTelevision) {
+                            "Approve Google Drive from Signage on your phone (Wi-Fi)"
+                        } else {
+                            "Send temporary Drive access to Signage on your TV over Wi-Fi"
+                        },
+                        onClick = onOpenTvCompanion,
+                        testTag = "settings_tv_companion_row",
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRow(
